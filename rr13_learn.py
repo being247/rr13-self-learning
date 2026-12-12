@@ -18,8 +18,11 @@ At 1:3 the break-even win rate is 25%. Edge only counts if it survives out-of-sa
 import argparse
 import json
 import os
+import sqlite3
 import sys
 import time
+import urllib.error
+import urllib.request
 
 import numpy as np
 import pandas as pd
@@ -56,7 +59,9 @@ def load_mt5(symbol, tf, bars):
     if rates is None or len(rates) == 0:
         sys.exit(f"No {tf} data for {symbol}: {m.last_error()}")
     df = pd.DataFrame(rates)
-    df["time"] = pd.to_datetime(df["time"], unit="s")
+    # MT5 returns bar timestamps as UTC Unix time. Keep them timezone-aware so
+    # feature alignment and the score-file contract do not depend on PC locale.
+    df["time"] = pd.to_datetime(df["time"], unit="s", utc=True)
     return df[["time", "open", "high", "low", "close"]].reset_index(drop=True)
 
 
@@ -66,15 +71,40 @@ def load_csv(folder, symbol, tf):
         sys.exit(f"Missing {path} (needs columns: time,open,high,low,close)")
     df = pd.read_csv(path)
     df.columns = [c.lower().strip("<>") for c in df.columns]
-    df["time"] = pd.to_datetime(df["time"])
+    # Naive CSV timestamps are treated as UTC; use --gmt-offset for files
+    # exported in broker-local time.
+    df["time"] = pd.to_datetime(df["time"], utc=True)
     return df[["time", "open", "high", "low", "close"]].sort_values("time").reset_index(drop=True)
+
+
+def load_sqlite(path, symbol, tf, bars):
+    """Read a synchronized MT5 bar cache shared by the Ubuntu feed service."""
+    if not os.path.isfile(path):
+        sys.exit(f"Market cache not found: {path}")
+    with sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True, timeout=15) as db:
+        rows = db.execute(
+            "SELECT time, open, high, low, close FROM bars "
+            "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
+            (symbol, tf, int(bars)),
+        ).fetchall()
+    if not rows:
+        sys.exit(f"No {tf} bars for {symbol} in {path}")
+    rows.reverse()
+    df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"])
+    df["time"] = pd.to_datetime(df["time"], unit="s", utc=True)
+    return df.reset_index(drop=True)
 
 
 def load_frames(args, tfs, bars=None):
     frames = {}
     for tf in tfs:
         n = min(args.bars, BAR_CAP[tf]) if bars is None else bars.get(tf, 600)
-        frames[tf] = load_mt5(args.symbol, tf, n) if args.source == "mt5" else load_csv(args.csv_dir, args.symbol, tf)
+        if args.source == "mt5":
+            frames[tf] = load_mt5(args.symbol, tf, n)
+        elif args.source == "sqlite":
+            frames[tf] = load_sqlite(args.db_path, args.symbol, tf, n)
+        else:
+            frames[tf] = load_csv(args.csv_dir, args.symbol, tf)
         print(f"  loaded {tf}: {len(frames[tf]):>7} bars  ({frames[tf].time.iloc[0]} -> {frames[tf].time.iloc[-1]})")
     return frames
 
@@ -377,6 +407,13 @@ def available_pairs(args):
                        if "Forex" in getattr(s, "path", "")
                        if getattr(s, "currency_base", "") and getattr(s, "currency_profit", "")
                        and s.currency_base != s.currency_profit})
+    elif args.source == "sqlite":
+        if not os.path.isfile(args.db_path):
+            sys.exit(f"Market cache not found: {args.db_path}")
+        with sqlite3.connect(f"file:{os.path.abspath(args.db_path)}?mode=ro", uri=True, timeout=15) as db:
+            return sorted(row[0] for row in db.execute(
+                "SELECT DISTINCT symbol FROM bars WHERE timeframe='M1' ORDER BY symbol"
+            ).fetchall())
     else:
         suffix = "_M1.csv"
         return sorted(f[:-len(suffix)] for f in os.listdir(args.csv_dir) if f.endswith(suffix))
@@ -441,8 +478,9 @@ def cmd_train(args):
 # ------------------------------------------------------------------ live: feed the EA's AI gate
 def cmd_live(args):
     import joblib
-    m = mt5_init()
-    out_dir = args.out_dir or os.path.join(m.terminal_info().data_path, "MQL5", "Files")
+    m = mt5_init() if args.source == "mt5" else None
+    out_dir = args.out_dir or (os.path.join(m.terminal_info().data_path, "MQL5", "Files")
+                               if m else os.path.join(args.csv_dir if args.source == "csv" else os.path.dirname(args.db_path), "scores"))
     if args.all_pairs:
         models = {}
         stem, ext = os.path.splitext(args.model)
@@ -473,21 +511,49 @@ def cmd_live(args):
         for symbol, art in models.items():
             try:
                 base, tfs = art["base"], art["tfs"]
-                frames = {tf: load_mt5(symbol, tf, bars[tf]) for tf in tfs}
+                if args.source == "mt5":
+                    frames = {tf: load_mt5(symbol, tf, bars[tf]) for tf in tfs}
+                elif args.source == "sqlite":
+                    frames = {tf: load_sqlite(args.db_path, symbol, tf, bars[tf]) for tf in tfs}
+                else:
+                    frames = {tf: load_csv(args.csv_dir, symbol, tf) for tf in tfs}
                 X = build_dataset(frames, base, art["gmt_offset"])
                 row = X.iloc[[-1]]
                 pl = float(art["model_long"].predict_proba(row[art["feats_long"]])[0, 1])
                 ps = float(art["model_short"].predict_proba(row[art["feats_short"]])[0, 1])
+                # Contract v1: Unix UTC timestamps, independent of Windows timezone.
                 bar_time = int(row.time.iloc[0].timestamp())
-                path = os.path.join(out_dir, f"RR13_{symbol.replace('/', '')}_ai.csv")
-                tmp = path + ".tmp"
-                with open(tmp, "w") as f:
-                    f.write(f"{bar_time},{pl:.4f},{ps:.4f},{art['thr_long']:.4f},{art['thr_short']:.4f}\n")
-                os.replace(tmp, path)
-                if bar_time != last.get(symbol):
-                    last[symbol] = bar_time
-                    print(f"{symbol} {row.time.iloc[0]}  p_long={pl:.3f} (gate {art['thr_long']:.3f})  "
-                          f"p_short={ps:.3f} (gate {art['thr_short']:.3f})")
+                generated_at = int(time.time())
+                if bar_time == last.get(symbol):
+                    continue
+                score = {
+                    "version": "RR13AI1", "symbol": symbol.replace("/", ""), "base_tf": base,
+                    "generated_utc": generated_at, "bar_utc": bar_time,
+                    "p_long": round(pl, 6), "p_short": round(ps, 6),
+                    "thr_long": round(float(art["thr_long"]), 6),
+                    "thr_short": round(float(art["thr_short"]), 6),
+                }
+                if args.score_api_url:
+                    if not args.score_api_token:
+                        sys.exit("--score-api-url requires --score-api-token or RR13_SCORE_TOKEN")
+                    req = urllib.request.Request(
+                        args.score_api_url, data=json.dumps(score).encode("utf-8"), method="POST",
+                        headers={"Authorization": "Bearer " + args.score_api_token,
+                                 "Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=12) as response:
+                        if response.status < 200 or response.status >= 300:
+                            raise RuntimeError(f"score API returned HTTP {response.status}")
+                else:
+                    path = os.path.join(out_dir, f"RR13_{symbol.replace('/', '')}_ai.csv")
+                    tmp = path + ".tmp"
+                    with open(tmp, "w", encoding="ascii", newline="") as f:
+                        f.write(f"RR13AI1,{score['symbol']},{base},{generated_at},{bar_time},"
+                                f"{pl:.4f},{ps:.4f},{art['thr_long']:.4f},{art['thr_short']:.4f}\n")
+                    os.replace(tmp, path)
+                last[symbol] = bar_time
+                print(f"{symbol} {row.time.iloc[0]}  p_long={pl:.3f} (gate {art['thr_long']:.3f})  "
+                      f"p_short={ps:.3f} (gate {art['thr_short']:.3f})")
             except Exception as e:  # keep running; the EA treats a stale file as "gate closed"
                 print(f"{symbol} update failed: {e}")
         time.sleep(args.every)
@@ -499,8 +565,9 @@ def main():
     p.add_argument("command", choices=["study", "train", "live"])
     p.add_argument("--symbol", default="EURUSD")
     p.add_argument("--all-pairs", action="store_true", help="train separate pair models, or score their models with live (MT5 symbols or CSV *_M1.csv discovery)")
-    p.add_argument("--source", choices=["mt5", "csv"], default="mt5")
+    p.add_argument("--source", choices=["mt5", "csv", "sqlite"], default="mt5")
     p.add_argument("--csv-dir", default=".")
+    p.add_argument("--db-path", default="data/rr13_market.db", help="sqlite: shared market cache fed by the Windows bridge")
     p.add_argument("--bars", type=int, default=100000, help="max bars per timeframe")
     p.add_argument("--tfs", default=",".join(ALL_TFS), help="study: timeframes to test")
     p.add_argument("--base", default="M15", choices=ALL_TFS, help="train/live: decision timeframe; train uses features from every other timeframe")
@@ -508,7 +575,8 @@ def main():
     p.add_argument("--mult", type=float, default=1.5, help="stop = ATR(14) x this")
     p.add_argument("--horizon", type=int, default=48, help="bars to wait for TP/SL")
     p.add_argument("--spread", type=float, default=0.0, help="round-trip cost in PRICE units (EURUSD 1.2 pips = 0.00012)")
-    p.add_argument("--gmt-offset", type=int, default=2, help="broker server time minus GMT, in hours")
+    p.add_argument("--gmt-offset", type=int, default=0,
+                   help="hours to subtract from source bar timestamps to get GMT; MT5 bars are UTC, so keep 0")
     p.add_argument("--min-trades", type=int, default=150)
     p.add_argument("--min-t", type=float, default=3.0, help="minimum t-stat (std errors above 0) to call an edge real")
     p.add_argument("--splits", type=int, default=5, help="walk-forward folds")
@@ -517,6 +585,8 @@ def main():
     p.add_argument("--pair-selection", default="rr13_pair_selection.json", help="file used to save/read the all-pairs selection")
     p.add_argument("--model", default="rr13_model.joblib")
     p.add_argument("--out-dir", default="", help="live: MQL5/Files folder (auto-detected from MT5)")
+    p.add_argument("--score-api-url", default=os.environ.get("RR13_SCORE_API_URL", ""), help="live: publish latest scores to the Vercel API")
+    p.add_argument("--score-api-token", default=os.environ.get("RR13_SCORE_TOKEN", ""), help="live: bearer token for the score API")
     p.add_argument("--every", type=int, default=30, help="live: seconds between updates")
     args = p.parse_args()
     {"study": cmd_study, "train": cmd_train, "live": cmd_live}[args.command](args)

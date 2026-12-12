@@ -68,6 +68,8 @@ input bool            UseAIGate           = false;      // Only take trades the 
 input double          AIThresholdOverride = 0.0;        // 0 = use the threshold the model found
 input int             AIMaxAgeBars        = 3;          // Model output older than this many bars = gate closed
 input ENUM_TIMEFRAMES AIBaseTF            = PERIOD_M15; // Must match --base used in rr13_learn.py
+input string          ScoreAPIUrl         = "";        // Optional Vercel /api/scores endpoint (blank = local file)
+input string          ScoreAPIToken       = "";        // Private score token; keep in local terminal settings
 
 input group "Risk"
 input double RiskPercent   = 1.0;      // % of balance per trade (0.5 / 1 / 2 selectable in Telegram)
@@ -717,20 +719,73 @@ string DataFile(const string suffix)
    return n;
 }
 
-// Reads the file rr13_learn.py live keeps updating: time,p_long,p_short,thr_long,thr_short
+// Reads rr13_learn.py score contract v1:
+// RR13AI1,symbol,base_tf,generated_utc,bar_utc,p_long,p_short,thr_long,thr_short
 bool AIAllows(bool isBuy, string &note)
 {
    if(!S_aiGate || IsTester()) return true;
-   int h = FileOpen(DataFile("ai.csv"), FILE_READ | FILE_TXT | FILE_ANSI | FILE_SHARE_READ);
-   if(h == INVALID_HANDLE) { note = "AI gate: no model file (is rr13_learn.py live running?)"; return false; }
-   string line = FileReadString(h);
-   FileClose(h);
-   string p[];
-   if(StringSplit(line, ',', p) < 5) { note = "AI gate: unreadable model file"; return false; }
-   datetime bt = (datetime)StringToInteger(p[0]);
-   if(TimeCurrent() - bt > (long)AIMaxAgeBars * PeriodSeconds(AIBaseTF)) { note = "AI gate: model output is stale"; return false; }
-   double prob = StringToDouble(isBuy ? p[1] : p[2]);
-   double thr  = (AIThresholdOverride > 0) ? AIThresholdOverride : StringToDouble(isBuy ? p[3] : p[4]);
+   string expectedSymbol = _Symbol;
+   StringReplace(expectedSymbol, "/", "");
+   string version, scoreSymbol, baseTf, generatedText, barText;
+   string longText, shortText, longThresholdText, shortThresholdText;
+   if(ScoreAPIUrl != "")
+   {
+      if(ScoreAPIToken == "") { note = "AI gate: remote score token is missing"; return false; }
+      string url = ScoreAPIUrl + (StringFind(ScoreAPIUrl, "?") >= 0 ? "&" : "?")
+                 + "symbol=" + expectedSymbol + "&base_tf=" + TFName(AIBaseTF);
+      string headers = "Authorization: Bearer " + ScoreAPIToken + "\r\nAccept: application/json\r\n";
+      char requestData[];
+      char response[];
+      string responseHeaders;
+      ResetLastError();
+      int status = WebRequest("GET", url, headers, 5000, requestData, response, responseHeaders);
+      if(status != 200)
+      {
+         note = StringFormat("AI gate: score API unavailable (HTTP %d, error %d)", status, GetLastError());
+         return false;
+      }
+      string json = CharArrayToString(response, 0, -1, CP_UTF8);
+      version = JsonStr(json, "version");
+      scoreSymbol = JsonStr(json, "symbol");
+      baseTf = JsonStr(json, "base_tf");
+      generatedText = JsonStr(json, "generated_utc");
+      barText = JsonStr(json, "bar_utc");
+      longText = JsonStr(json, "p_long");
+      shortText = JsonStr(json, "p_short");
+      longThresholdText = JsonStr(json, "thr_long");
+      shortThresholdText = JsonStr(json, "thr_short");
+   }
+   else
+   {
+      int h = FileOpen(DataFile("ai.csv"), FILE_READ | FILE_TXT | FILE_ANSI | FILE_SHARE_READ);
+      if(h == INVALID_HANDLE) { note = "AI gate: no model file (is rr13_learn.py live running?)"; return false; }
+      string line = FileReadString(h);
+      FileClose(h);
+      string p[];
+      if(StringSplit(line, ',', p) != 9) { note = "AI gate: incompatible score file; update Python scorer"; return false; }
+      version = p[0]; scoreSymbol = p[1]; baseTf = p[2];
+      generatedText = p[3]; barText = p[4];
+      longText = p[5]; shortText = p[6]; longThresholdText = p[7]; shortThresholdText = p[8];
+   }
+   if(version != "RR13AI1") { note = "AI gate: incompatible score protocol"; return false; }
+   if(scoreSymbol != expectedSymbol) { note = "AI gate: score symbol mismatch"; return false; }
+   if(baseTf != TFName(AIBaseTF)) { note = "AI gate: score timeframe mismatch"; return false; }
+   datetime nowUtc = TimeGMT();
+   datetime generated = (datetime)StringToInteger(generatedText);
+   datetime barTime = (datetime)StringToInteger(barText);
+   long maxAge = (long)AIMaxAgeBars * PeriodSeconds(AIBaseTF);
+   long generatedAge = (long)nowUtc - (long)generated;
+   long barAge = (long)nowUtc - (long)barTime;
+   if(generated <= 0 || barTime <= 0 || generatedAge < -60 || generatedAge > maxAge || barAge < 0 || barAge > maxAge)
+   { note = "AI gate: model output is stale or clock is out of sync"; return false; }
+   double pLong = StringToDouble(longText);
+   double pShort = StringToDouble(shortText);
+   double tLong = StringToDouble(longThresholdText);
+   double tShort = StringToDouble(shortThresholdText);
+   if(pLong < 0 || pLong > 1 || pShort < 0 || pShort > 1 || tLong < 0 || tLong > 1 || tShort < 0 || tShort > 1)
+   { note = "AI gate: invalid score values"; return false; }
+   double prob = isBuy ? pLong : pShort;
+   double thr  = (AIThresholdOverride > 0) ? AIThresholdOverride : (isBuy ? tLong : tShort);
    if(thr <= 0) { note = "AI gate: model found no edge for this direction"; return false; }
    note = StringFormat("AI p=%.2f need %.2f", prob, thr);
    return prob >= thr;

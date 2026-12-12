@@ -1,0 +1,23 @@
+[Unit]
+Description=RR13 authenticated MT5 market data receiver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rr13
+Group=rr13
+WorkingDirectory=/opt/rr13
+EnvironmentFile=/etc/rr13/rr13.env
+Environment=RR13_MARKET_DB=/opt/rr13/data/rr13_market.db
+ExecStart=/opt/rr13/.venv/bin/uvicorn rr13_feed_server:app --host 127.0.0.1 --port 8787 --workers 1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/rr13/data
+
+[Install]
+WantedBy=multi-user.target
+

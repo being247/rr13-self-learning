@@ -150,7 +150,9 @@ The Python program is separate from the order-entry logic:
 - **Study mode** tests three simple signal patterns across requested timeframes and session windows. It reports R-based historical results; it is not a complete simulation of every EA order rule.
 - **Train mode** aligns features from M1, M5, M15, M30, H1, H4, and D1 to the selected decision timeframe using closed bars. It builds long and short models and evaluates them with five walk-forward splits by default. Features include EMA distances and slopes, RSI, ATR-based volatility, recent range position, candle body, recent return, and time of day/week. The training labels use an ATR stop (1.5 ATR by default), a reward target (3R), and a horizon (48 bars by default); if stop and target are touched in the same bar, the label counts as a loss.
 - A direction is approved only if it meets the default minimum of 150 trades, positive expectancy above 0.05R, positive results in both halves of the out-of-sample sample, and a t-statistic of at least 3. These are historical filters, not guarantees.
-- **Live mode** scores selected symbols and writes a file named RR13_SYMBOL_ai.csv (where SYMBOL is the broker's chart symbol) into the MT5 terminal's MQL5\Files folder. The EA checks the timestamp, direction probability, and model threshold. Missing, stale, or zero-edge files block that direction when the AI gate is on.
+- **Live mode** scores selected symbols and writes a versioned file named RR13_SYMBOL_ai.csv (where SYMBOL is the broker's chart symbol) into the MT5 terminal's MQL5\Files folder. The row format is `RR13AI1,symbol,base_tf,generated_utc,bar_utc,p_long,p_short,thr_long,thr_short`. The EA checks the schema, symbol, timeframe, UTC timestamps, probability, and threshold. Missing, mismatched, stale, or zero-edge files block that direction when the AI gate is on. Update the Python scorer and EA together; the EA intentionally rejects the older five-column file.
+
+MT5 supplies bar times in UTC. The default `--gmt-offset` is therefore zero. Set it only when your CSV source timestamps are in a different timezone; the value is subtracted from the source hour to get GMT. Keep the VPS clock accurate because score freshness is compared in UTC.
 
 With MT5 open and logged into the intended account, the version 2 first-screen command is:
 
@@ -166,7 +168,7 @@ To start the live score writer for the selected pairs:
 py -3.12 rr13_learn.py live --all-pairs --base M15 --every 30
 ~~~
 
-Keep that process and MT5 running. Stop the live score writer with Ctrl+C. The AI gate is off by default. To use it, keep MT5 and Python live scoring connected to the same terminal, use the same --base and AIBaseTF, and enable UseAIGate only after confirming score files are being updated. The EA closes the gate if its file is older than AIMaxAgeBars (3 AI timeframe bars by default). Python's --spread defaults to zero, so supply realistic costs when training; otherwise historical labels omit spread costs.
+Keep that process and MT5 running. Stop the live score writer with Ctrl+C. The AI gate is off by default. To use it, keep MT5 and Python live scoring connected to the same terminal, use the same --base and AIBaseTF, and enable UseAIGate only after confirming score files are being updated. The EA closes the gate if either the generation time or scored bar is older than AIMaxAgeBars (3 AI timeframe bars by default). Python's --spread defaults to zero, so supply realistic costs when training; otherwise historical labels omit spread costs.
 
 ## 8. Testing and known limits
 
