@@ -1,0 +1,24 @@
+[Unit]
+Description=RR13 Ubuntu-hosted website and authenticated APIs
+After=network-online.target rr13-feed.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rr13
+Group=rr13
+WorkingDirectory=/opt/rr13
+EnvironmentFile=/etc/rr13/rr13.env
+Environment=RR13_MARKET_DB=/opt/rr13/data/rr13_market.db
+Environment=RR13_SITE_DIR=/opt/rr13/site
+ExecStart=/opt/rr13/.venv/bin/uvicorn rr13_site_server:app --host 127.0.0.1 --port 8092 --workers 1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/rr13/data
+
+[Install]
+WantedBy=multi-user.target
+
