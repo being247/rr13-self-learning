@@ -16,6 +16,7 @@ Every outcome is measured in R: a trade risks 1R (ATR x --mult) and targets --rr
 At 1:3 the break-even win rate is 25%. Edge only counts if it survives out-of-sample.
 """
 import argparse
+import json
 import os
 import sys
 import time
@@ -303,6 +304,7 @@ def _train_one_symbol(args):
     print(f"\n{n} {base} bars, {len(feats)} features across {len(tfs)} timeframes. "
           f"Break-even win rate at 1:{args.rr:g} is {100 / (1 + args.rr):.0f}%.\n")
 
+    side_results = []
     for side in ("long", "short"):
         r, w = lab["r_" + side].values, lab["w_" + side].values
         valid = np.isfinite(r) & warm
@@ -332,6 +334,14 @@ def _train_one_symbol(args):
         thr = best["threshold"] if best else 0.0
         print("-> " + (f"edge found: gate threshold {thr}, expected {best['mean_R']:+.3f}R per trade out-of-sample"
                        if best else "NO stable edge found. The gate will stay closed for this direction.") + "\n")
+        if best:
+            side_results.append({
+                "side": side,
+                "score": min(best["first_half"], best["second_half"]),
+                "mean_R": best["mean_R"],
+                "trades": best["trades"],
+                "t_stat": best["t_stat"],
+            })
 
         cols = [f for f in feats if X.loc[valid, f].nunique() >= 2]
         final = make_model().fit(X.loc[valid, cols], w[valid].astype(int))
@@ -348,6 +358,13 @@ def _train_one_symbol(args):
     if artifact["thr_long"] == 0 and artifact["thr_short"] == 0:
         print("Result: no usable edge on this data/settings. Keep the AI gate OFF; try more history, "
               "another symbol/base timeframe, or run `study` to see what does work.")
+    return {
+        "symbol": args.symbol,
+        "score": round(max((r["score"] for r in side_results), default=0.0), 3),
+        "best_mean_R": round(max((r["mean_R"] for r in side_results), default=0.0), 3),
+        "qualified_trades": sum(r["trades"] for r in side_results),
+        "qualified_directions": len(side_results),
+    }
 
 
 def available_pairs(args):
@@ -372,18 +389,53 @@ def cmd_train(args):
     pairs = available_pairs(args)
     if not pairs:
         sys.exit("No currency pairs found. MT5 must be logged in with symbols available, or CSV mode needs *_M1.csv files.")
-    print(f"Training {len(pairs)} available currency pairs separately.")
+    rescreen = args.refresh_pairs or not os.path.isfile(args.pair_selection)
+    if rescreen:
+        print(f"Screening {len(pairs)} available currency pairs for stable out-of-sample edges.")
+    else:
+        try:
+            with open(args.pair_selection, encoding="utf-8") as f:
+                selection = json.load(f)
+            selected = set(selection.get("selected_symbols", []))
+        except (OSError, ValueError) as e:
+            sys.exit(f"Could not read pair selection {args.pair_selection}: {e}. Use --refresh-pairs to rebuild it.")
+        pairs = [symbol for symbol in pairs if symbol in selected]
+        print(f"Retraining the {len(pairs)} pair(s) selected in {args.pair_selection}. Use --refresh-pairs to screen all pairs again.")
+        if not pairs:
+            sys.exit("The saved pair selection has no symbols available in this MT5 account. Use --refresh-pairs.")
     original = args.symbol
+    results = []
     for symbol in pairs:
         args.symbol = symbol
         try:
             if args.source == "mt5" and not mt5_init().symbol_select(symbol, True):
                 print(f"Skipping {symbol}: MT5 could not select symbol")
                 continue
-            _train_one_symbol(args)
+            result = _train_one_symbol(args)
+            if result is not None:
+                results.append(result)
         except (Exception, SystemExit) as e:
             print(f"Skipping {symbol}: {e}")
     args.symbol = original
+    if rescreen:
+        ranked = sorted(results, key=lambda r: (r["score"], r["best_mean_R"], r["qualified_trades"]), reverse=True)
+        qualified = [r for r in ranked if r["score"] > 0]
+        selected = qualified[:args.max_pairs] if args.max_pairs > 0 else qualified
+        selection = {
+            "max_pairs": args.max_pairs,
+            "ranking": "highest conservative out-of-sample mean_R across qualifying directions",
+            "selected_symbols": [r["symbol"] for r in selected],
+            "ranked_pairs": ranked,
+        }
+        with open(args.pair_selection, "w", encoding="utf-8") as f:
+            json.dump(selection, f, indent=2)
+        pd.DataFrame(ranked).to_csv("rr13_pair_rankings.csv", index=False)
+        print(f"\nSelected {len(selected)} pair(s) with a stable edge, capped at {args.max_pairs}.")
+        print(f"Selection: {args.pair_selection}; full ranking: rr13_pair_rankings.csv")
+        if selected:
+            print("Selected: " + ", ".join(r["symbol"] for r in selected))
+        else:
+            print("No pairs passed the stability criteria; the AI gate should remain off.")
 
 
 # ------------------------------------------------------------------ live: feed the EA's AI gate
@@ -394,7 +446,16 @@ def cmd_live(args):
     if args.all_pairs:
         models = {}
         stem, ext = os.path.splitext(args.model)
-        for symbol in available_pairs(args):
+        symbols = available_pairs(args)
+        if os.path.isfile(args.pair_selection):
+            try:
+                with open(args.pair_selection, encoding="utf-8") as f:
+                    selected = set(json.load(f).get("selected_symbols", []))
+                symbols = [symbol for symbol in symbols if symbol in selected]
+                print(f"Using {len(symbols)} selected pair(s) from {args.pair_selection}.")
+            except (OSError, ValueError) as e:
+                sys.exit(f"Could not read pair selection {args.pair_selection}: {e}")
+        for symbol in symbols:
             model_path = f"{stem}_{symbol.replace('/', '')}{ext or '.joblib'}"
             if os.path.isfile(model_path):
                 models[symbol] = joblib.load(model_path)
@@ -451,6 +512,9 @@ def main():
     p.add_argument("--min-trades", type=int, default=150)
     p.add_argument("--min-t", type=float, default=3.0, help="minimum t-stat (std errors above 0) to call an edge real")
     p.add_argument("--splits", type=int, default=5, help="walk-forward folds")
+    p.add_argument("--max-pairs", type=int, default=20, help="train/select at most this many stable pairs; 0 means no cap")
+    p.add_argument("--refresh-pairs", action="store_true", help="screen all available pairs again and replace the saved selection")
+    p.add_argument("--pair-selection", default="rr13_pair_selection.json", help="file used to save/read the all-pairs selection")
     p.add_argument("--model", default="rr13_model.joblib")
     p.add_argument("--out-dir", default="", help="live: MQL5/Files folder (auto-detected from MT5)")
     p.add_argument("--every", type=int, default=30, help="live: seconds between updates")
