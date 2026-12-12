@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="RR13 uses an attached-chart, fixed-M15 SMC workflow with five-year historical validation, risk controls, performance tracking, and a clear strategy manual.">
+  <title>RR13 | Strategy System</title>
+  <style>
+    :root {
+      --site-primary: #10233A;
+      --site-secondary: #C7A36B;
+      --site-background: #F4F2EC;
+      --site-on-primary: #F8F6F1;
+      --site-on-secondary: #172334;
+      --site-on-background: #1D2B3B;
+      --site-font-body: Inter, "Segoe UI", Arial, sans-serif;
+      --site-font-heading: Georgia, "Times New Roman", serif;
+      --site-heading-scale: 1;
+      --site-spacing-scale: 1;
+      --site-radius-scale: 1;
+      --site-decoration-opacity: 1;
+      --surface: light-dark(#FFFFFF, #121F2F);
+      --surface-soft: light-dark(#ECE9E0, #1C2C3F);
+      --surface-raised: light-dark(#FBFAF6, #17283A);
+      --ink: light-dark(#1D2B3B, #F4F2EC);
+      --muted: light-dark(#5E6A77, #B0BAC3);
+      --line: light-dark(#D9D5CA, #34485E);
+      --gold-ink: light-dark(#8A6838, #D7B679);
+      --warn-bg: light-dark(#F3E8D4, #443925);
+      --warn-ink: light-dark(#674E26, #E6C681);
+      --good: light-dark(#2C725B, #7ED2AC);
+      --page-max: 1160px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background-color: var(--site-background); }
+    body { margin: 0; background-color: var(--site-background); color: var(--ink); font-family: var(--site-font-body); line-height: 1.6; }
+    button, a { font: inherit; }
+    a { color: inherit; }
+    #app {
+      width: 100%;
+      min-height: 100vh;
+      border-radius: 0;
+      color: light-dark(var(--site-on-background), var(--site-on-primary));
+      background-color: light-dark(var(--site-background), var(--site-primary));
+      overflow: hidden;
+    }
+    .wrap { width: min(calc(100% - 48px * var(--site-spacing-scale)), var(--page-max)); margin-inline: auto; }
+    .topbar { background: var(--site-primary); color: var(--site-on-primary); border-bottom: 1px solid rgba(255,255,255,.12); }
+    .topbar-inner { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .brand { display: flex; align-items: center; gap: 11px; text-decoration: none; }
+    .mark { width: 43px; height: 43px; border: 1px solid var(--site-secondary); border-radius: 50%; display: grid; place-items: center; color: var(--site-secondary); font: 17px var(--site-font-heading); letter-spacing: -1px; }
+    .brand strong { display: block; font: 19px var(--site-font-heading); letter-spacing: .04em; }
+    .brand small { display: block; color: #C2CBD2; font-size: 10px; letter-spacing: .13em; text-transform: uppercase; }
+    .nav { display: flex; gap: 22px; align-items: center; }
+    .nav a { color: #E1E5E8; text-decoration: none; font-size: 12px; }
+    .nav a:hover { color: var(--site-secondary); }
+    .nav .nav-manual { padding: 9px 15px; border: 1px solid rgba(199,163,107,.75); border-radius: 999px; color: var(--site-secondary); font-weight: 700; }
+    .hero { position: relative; isolation: isolate; overflow: hidden; padding: calc(74px * var(--site-spacing-scale)) 0 calc(68px * var(--site-spacing-scale)); color: var(--site-on-primary); background: var(--site-primary); }
+    .hero::before, .hero::after { content: ""; position: absolute; z-index: -1; right: -150px; top: -260px; width: 550px; height: 550px; border: 1px solid rgba(199,163,107,.22); border-radius: 50%; opacity: var(--site-decoration-opacity); pointer-events: none; }
+    .hero::after { right: -90px; top: -200px; width: 430px; height: 430px; opacity: calc(var(--site-decoration-opacity) * .7); }
+    .hero-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 46px; align-items: center; }
+    .eyebrow, .label { color: var(--gold-ink); font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    .hero .eyebrow { color: var(--site-secondary); }
+    .hero h1 { max-width: 660px; margin: 18px 0; font: 500 calc(clamp(44px, 6vw, 74px) * var(--site-heading-scale))/1.03 var(--site-font-heading); letter-spacing: -.045em; }
+    .hero p { max-width: 620px; margin: 0; color: #D2D9DE; font-size: 16px; line-height: 1.75; }
+    .actions { display: flex; flex-wrap: wrap; gap: 11px; margin-top: 26px; }
+    .button { min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 18px; border: 1px solid transparent; border-radius: 999px; text-decoration: none; font-size: 12px; font-weight: 800; transition: transform .15s ease, background .15s ease; }
+    .button:hover { transform: translateY(-2px); }
+    .button-gold { color: var(--site-on-secondary); background: var(--site-secondary); }
+    .button-gold:hover { background: #D8B77F; }
+    .button-outline { border-color: rgba(255,255,255,.35); color: var(--site-on-primary); }
+    .button-outline:hover { border-color: var(--site-secondary); color: var(--site-secondary); }
+    .hero-art { max-width: 410px; width: 100%; margin-inline: auto; }
+    .hero-art svg { display: block; width: 100%; }
+    .hero-caption { text-align: right; color: #C2CBD2; font-size: 10px; letter-spacing: .04em; }
+    .summary { color: var(--site-on-secondary); background: var(--site-secondary); }
+    .summary-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 1px; background: rgba(23,35,52,.18); }
+    .summary-item { padding: 17px 20px; background: var(--site-secondary); }
+    .summary-item strong { display: block; font: 600 17px var(--site-font-heading); }
+    .summary-item span { font-size: 10px; opacity: .8; }
+    main section { scroll-margin-top: 24px; }
+    .section { padding: calc(78px * var(--site-spacing-scale)) 0; }
+    .section-head { display: flex; justify-content: space-between; align-items: end; gap: 30px; margin-bottom: 30px; }
+    .section-head h2 { max-width: 670px; margin: 9px 0 0; color: var(--ink); font: 500 calc(clamp(33px,4vw,49px) * var(--site-heading-scale))/1.08 var(--site-font-heading); letter-spacing: -.035em; }
+    .section-head p { max-width: 380px; margin: 0; color: var(--muted); font-size: 13px; }
+    .manual-card { position: relative; display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 21px; padding: calc(25px * var(--site-spacing-scale)); border: 1px solid rgba(199,163,107,.65); border-radius: calc(17px * var(--site-radius-scale)); background: var(--surface); box-shadow: 0 16px 40px rgba(22,33,48,.08); overflow: hidden; }
+    .manual-card::after { content: ""; position: absolute; width: 170px; height: 170px; right: 185px; top: -117px; border: 1px solid rgba(199,163,107,.25); border-radius: 50%; opacity: var(--site-decoration-opacity); pointer-events: none; }
+    .doc-icon { width: 55px; height: 55px; display: grid; place-items: center; border-radius: 15px; color: var(--site-on-secondary); background: var(--site-secondary); }
+    .doc-icon svg { width: 26px; height: 26px; }
+    .manual-copy { position: relative; z-index: 1; }
+    .manual-copy .label { margin: 0 0 5px; }
+    .manual-copy h2 { margin: 0; color: var(--ink); font: 500 calc(25px * var(--site-heading-scale))/1.15 var(--site-font-heading); }
+    .manual-copy p { max-width: 720px; margin: 7px 0 0; color: var(--muted); font-size: 12px; }
+    .manual-tags { display: flex; flex-wrap: wrap; gap: 8px 15px; margin-top: 10px; color: var(--muted); font-size: 10px; }
+    .manual-tags span::before { content: "•"; margin-right: 6px; color: var(--gold-ink); }
+    .manual-link { position: relative; z-index: 1; white-space: nowrap; }
+    .flow { display: grid; grid-template-columns: repeat(5,1fr); gap: 11px; }
+    .step { min-height: 166px; padding: 20px; border: 1px solid var(--line); border-radius: calc(13px * var(--site-radius-scale)); background: var(--surface); position: relative; }
+    .step:not(:last-child)::after { content: "›"; position: absolute; right: -13px; top: 22px; width: 25px; height: 25px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; color: var(--gold-ink); background: var(--surface); font-size: 19px; z-index: 1; }
+    .step-num { color: var(--gold-ink); font: 22px var(--site-font-heading); }
+    .step h3 { margin: 17px 0 6px; color: var(--ink); font-size: 13px; }
+    .step p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .strategies { background: var(--surface-raised); }
+    .strategy-layout { display: grid; grid-template-columns: minmax(245px,.7fr) minmax(0,1.3fr); gap: 24px; align-items: start; }
+    .tabs { display: grid; gap: 8px; }
+    .tab { display: grid; grid-template-columns: 39px 1fr auto; align-items: center; gap: 11px; width: 100%; padding: 12px; text-align: left; color: var(--ink); border: 1px solid var(--line); border-radius: calc(11px * var(--site-radius-scale)); background: var(--surface); cursor: pointer; transition: border-color .15s ease, transform .15s ease; }
+    .tab:hover { transform: translateX(2px); border-color: var(--site-secondary); }
+    .tab[aria-selected="true"] { border-color: var(--site-secondary); background: light-dark(#F4EBDD,#293748); box-shadow: inset 3px 0 0 var(--site-secondary); }
+    .tab-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; color: var(--gold-ink); background: var(--surface-soft); font: 17px var(--site-font-heading); }
+    .tab strong { display: block; font-size: 12px; }
+    .tab small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; }
+    .pill { padding: 4px 7px; border-radius: 999px; color: var(--muted); background: var(--surface-soft); font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+    .pill.on { color: var(--good); background: light-dark(#E2F0E8,#1D3C35); }
+    .panel { min-height: 390px; padding: calc(29px * var(--site-spacing-scale)); border: 1px solid var(--line); border-radius: calc(16px * var(--site-radius-scale)); background: var(--surface); }
+    .panel[hidden] { display: none; }
+    .panel-top { display: flex; justify-content: space-between; gap: 16px; align-items: start; }
+    .panel h3 { margin: 8px 0; color: var(--ink); font: 500 calc(30px * var(--site-heading-scale))/1.1 var(--site-font-heading); }
+    .panel-top p { max-width: 640px; margin: 0; color: var(--muted); font-size: 13px; }
+    .badge { padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 9px; font-weight: 800; text-transform: uppercase; white-space: nowrap; }
+    .badge.live { border-color: rgba(44,114,91,.28); color: var(--good); background: light-dark(#E7F2EB,#1D3C35); }
+    .rule { height: 1px; margin: 21px 0; background: var(--line); }
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+    .columns h4 { margin: 0 0 8px; color: var(--ink); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+    .columns p, .columns li { color: var(--muted); font-size: 11px; line-height: 1.75; }
+    .columns p { margin: 0; }
+    .columns ul, .columns ol { margin: 0; padding-left: 18px; }
+    .panel-note { margin-top: 21px; padding: 12px 14px; border-left: 3px solid var(--site-secondary); border-radius: 0 9px 9px 0; color: var(--muted); background: var(--surface-raised); font-size: 10px; }
+    .dark { background: var(--site-primary); color: var(--site-on-primary); }
+    .dark .section-head h2 { color: var(--site-on-primary); }
+    .dark .section-head p { color: #C2CBD2; }
+    .dark .label { color: var(--site-secondary); }
+    .interaction-grid { display: grid; grid-template-columns: 1fr .85fr; gap: 38px; align-items: center; }
+    .priority { display: grid; gap: 9px; }
+    .priority-row { display: grid; grid-template-columns: 38px 1fr auto; gap: 12px; align-items: center; min-height: 56px; padding: 10px 14px; border: 1px solid rgba(255,255,255,.16); border-radius: calc(9px * var(--site-radius-scale)); background: rgba(255,255,255,.04); }
+    .priority-row:first-child { border-color: rgba(199,163,107,.7); background: rgba(199,163,107,.1); }
+    .priority-row span:first-child { color: var(--site-secondary); font: 20px var(--site-font-heading); }
+    .priority-row strong { font-size: 12px; }
+    .priority-row small { color: #B8C2CB; font-size: 9px; }
+    .interaction-card { padding: 24px; border-radius: calc(15px * var(--site-radius-scale)); color: var(--ink); background: var(--surface); }
+    .interaction-card h3 { margin: 0 0 10px; font: 500 26px var(--site-font-heading); }
+    .interaction-card p { margin: 0; color: var(--muted); font-size: 12px; }
+    .callout { margin-top: 15px; padding: 12px; border-radius: calc(9px * var(--site-radius-scale)); color: var(--warn-ink); background: var(--warn-bg); font-size: 11px; }
+    .controls { background: var(--surface); }
+    .cards { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; }
+    .card { padding: 21px; border: 1px solid var(--line); border-radius: calc(13px * var(--site-radius-scale)); background: var(--surface-raised); }
+    .card .value { display: block; margin-bottom: 9px; color: var(--gold-ink); font: 29px/1 var(--site-font-heading); }
+    .card h3 { margin: 0 0 6px; color: var(--ink); font-size: 12px; }
+    .card p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.65; }
+    .risk-note { margin-top: 15px; padding: 16px 18px; display: grid; grid-template-columns: 24px 1fr; gap: 10px; border-radius: calc(11px * var(--site-radius-scale)); color: var(--warn-ink); background: var(--warn-bg); font-size: 11px; }
+    .risk-note strong { display: block; margin-bottom: 3px; }
+    .ai { background: var(--surface-raised); }
+    .ai-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 11px; }
+    .ai-card { padding: 19px; border: 1px solid var(--line); border-radius: calc(12px * var(--site-radius-scale)); background: var(--surface); }
+    .ai-card h3 { margin: 13px 0 6px; color: var(--ink); font-size: 12px; }
+    .ai-card p { margin: 0; color: var(--muted); font-size: 10px; }
+    .ai-note { margin-top: 15px; padding: 17px 19px; display: flex; align-items: center; justify-content: space-between; gap: 18px; border: 1px solid rgba(199,163,107,.55); border-radius: calc(12px * var(--site-radius-scale)); background: var(--surface); }
+    .ai-note p { margin: 0; color: var(--muted); font-size: 11px; }
+    .ai-note strong { color: var(--ink); }
+    .testing-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+    .testing-card { padding: 23px; border: 1px solid var(--line); border-radius: calc(13px * var(--site-radius-scale)); background: var(--surface-raised); }
+    .testing-card h3 { margin: 0 0 10px; color: var(--ink); font: 500 24px var(--site-font-heading); }
+    .testing-card ul { margin: 0; padding-left: 17px; }
+    .testing-card li { margin: 6px 0; color: var(--muted); font-size: 11px; }
+    .manual-end { position: relative; isolation: isolate; overflow: hidden; padding: calc(58px * var(--site-spacing-scale)) 0; color: var(--site-on-secondary); background: var(--site-secondary); }
+    .manual-end::after { content: ""; position: absolute; z-index: -1; right: -80px; top: -280px; width: 420px; height: 420px; border: 1px solid rgba(16,35,58,.25); border-radius: 50%; opacity: var(--site-decoration-opacity); pointer-events: none; }
+    .manual-end-inner { display: flex; justify-content: space-between; align-items: center; gap: 28px; }
+    .manual-end .label { color: rgba(23,35,52,.72); }
+    .manual-end h2 { max-width: 710px; margin: 9px 0 7px; font: 500 calc(clamp(34px,4vw,50px) * var(--site-heading-scale))/1.08 var(--site-font-heading); letter-spacing: -.04em; }
+    .manual-end p { max-width: 650px; margin: 0; color: rgba(23,35,52,.78); font-size: 13px; }
+    .manual-end .button { flex: 0 0 auto; color: var(--site-on-primary); background: var(--site-primary); }
+    .footer { padding: 30px 0; color: #C2CBD2; background: #0B1A2B; }
+    .footer-inner { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+    .footer p { margin: 0; font-size: 10px; }
+    .footer a { color: var(--site-secondary); font-size: 10px; text-decoration: none; }
+    :focus-visible { outline: 3px solid #D7B679; outline-offset: 3px; }
+    @media (max-width: 900px) {
+      .hero-grid { grid-template-columns: 1fr .75fr; gap: 24px; }
+      .flow { grid-template-columns: repeat(3,1fr); }
+      .step:nth-child(3)::after { display: none; }
+      .strategy-layout { grid-template-columns: 1fr; }
+      .tabs { grid-template-columns: repeat(2,1fr); }
+      .interaction-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .wrap { width: min(calc(100% - 32px), var(--page-max)); }
+      .topbar-inner { min-height: 66px; }
+      .nav { gap: 9px; }
+      .nav a:not(.nav-manual) { display: none; }
+      .hero { padding: 52px 0 46px; }
+      .hero-grid { grid-template-columns: 1fr; }
+      .hero-art { max-width: 340px; }
+      .summary-grid { grid-template-columns: repeat(2,1fr); }
+      .summary-item { padding: 13px; }
+      .section { padding: 58px 0; }
+      .section-head { display: block; margin-bottom: 24px; }
+      .section-head p { margin-top: 12px; }
+      .manual-card { grid-template-columns: auto 1fr; gap: 14px; padding: 18px; }
+      .manual-link { grid-column: 1/-1; width: 100%; }
+      .flow, .cards, .ai-grid, .testing-grid { grid-template-columns: 1fr; }
+      .step { min-height: auto; }
+      .step:not(:last-child)::after { content: "⌄"; right: auto; left: 17px; top: auto; bottom: -14px; }
+      .step:nth-child(3)::after { display: grid; }
+      .tabs { grid-template-columns: 1fr; }
+      .panel { min-height: 0; padding: 20px; }
+      .panel-top { display: block; }
+      .badge { display: inline-flex; margin-top: 12px; }
+      .columns { grid-template-columns: 1fr; gap: 16px; }
+      .ai-note, .manual-end-inner, .footer-inner { align-items: flex-start; flex-direction: column; }
+      .manual-end .button { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="#top" aria-label="RR13 home">
+          <span class="mark">RR13</span><span><strong>RR13</strong><small>MetaTrader system</small></span>
+        </a>
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="#strategies">Strategies</a><a href="#workflow">How it works</a><a href="#controls">Controls</a>
+          <a href="/performance.html">Performance</a>
+          <a class="nav-manual" href="/manual.html">Strategy manual ↗</a>
+        </nav>
+      </div>
+    </header>
+    <main id="top">
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div>
+            <div class="eyebrow">A clear guide to RR13</div>
+            <h1>From market analysis to a managed order.</h1>
+            <p>Understand how RR13 reads the chart, evaluates its strategies, applies risk controls, and sends an order request to MetaTrader 5. Explore each strategy on its own, then see what changes when they run together.</p>
+            <div class="actions">
+              <a class="button button-gold" href="#strategies">Explore the strategies ↓</a>
+              <a class="button button-outline" href="/manual.html">Read the full manual ↗</a>
+            </div>
+          </div>
+          <div class="hero-art">
+            <svg viewBox="0 0 440 360" role="img" aria-labelledby="ct cd">
+              <title id="ct">RR13 market analysis illustration</title><desc id="cd">Gold candles and a rising trend line inside a classic circular frame.</desc>
+              <circle cx="220" cy="178" r="153" fill="none" stroke="#C7A36B" stroke-opacity=".24"/>
+              <circle cx="220" cy="178" r="129" fill="none" stroke="#C7A36B" stroke-opacity=".12"/>
+              <path d="M66 246L139 224L207 231L278 178L361 149" fill="none" stroke="#D7B679" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+              <g stroke="#D7B679" stroke-width="4"><path d="M116 125V240"/><path d="M218 100V259"/><path d="M320 72V222"/></g>
+              <rect x="102" y="154" width="28" height="55" rx="2" fill="#D7B679"/><rect x="204" y="140" width="28" height="69" rx="2" fill="#D8DEE0"/><rect x="306" y="108" width="28" height="74" rx="2" fill="#D7B679"/>
+            </svg>
+            <div class="hero-caption">One symbol · one chart instance · clear rules</div>
+          </div>
+        </div>
+      </section>
+      <section class="summary" aria-label="System overview">
+        <div class="wrap summary-grid">
+          <div class="summary-item"><strong>4 main strategies</strong><span>Checked in fixed priority order</span></div>
+          <div class="summary-item"><strong>1 separate scalper</strong><span>Own timeframe and entry controls</span></div>
+          <div class="summary-item"><strong>M15 SMC validation</strong><span>Ubuntu validates attached symbols</span></div>
+          <div class="summary-item"><strong>MT5 execution</strong><span>Broker receives the order request</span></div>
+        </div>
+      </section>
+      <section class="section" id="workflow">
+        <div class="wrap">
+          <div class="section-head"><div><div class="label">The order path</div><h2>Every entry follows the same checkpoints.</h2></div><p>A setup is only a candidate. It still has to pass trading state, session, spread, position, daily-risk, and optional AI checks before RR13 calculates volume.</p></div>
+          <div class="flow">
+            <article class="step"><span class="step-num">01</span><h3>Read closed bars</h3><p>Checks the chart symbol and signal timeframe when a new bar begins.</p></article>
+            <article class="step"><span class="step-num">02</span><h3>Find a signal</h3><p>Main strategies are checked in priority order. The scalper runs separately.</p></article>
+            <article class="step"><span class="step-num">03</span><h3>Apply filters</h3><p>Daily limits, session, news, AI, position count, and spread can block it.</p></article>
+            <article class="step"><span class="step-num">04</span><h3>Size and protect</h3><p>Volume follows configured risk and stop distance; SL and TP are set.</p></article>
+            <article class="step"><span class="step-num">05</span><h3>Send the request</h3><p>MT5 submits a market or pending request. The server decides execution.</p></article>
+          </div>
+        </div>
+      </section>
+      <section class="section strategies" id="strategies">
+        <div class="wrap">
+          <div class="section-head"><div><div class="label">Strategy library</div><h2>Explore each strategy, one at a time.</h2></div><p>Select a strategy to see its signal conditions, stop approach, and interactions. Defaults are shown; saved MT5 settings can differ.</p></div>
+          <div class="strategy-layout">
+            <div class="tabs" role="tablist" aria-label="RR13 strategies">
+              <button class="tab" id="t-smc" role="tab" aria-selected="true" aria-controls="p-smc" tabindex="0"><span class="tab-icon">S</span><span><strong>SMC retest</strong><small>Structure break → order block</small></span><span class="pill on">Default on</span></button>
+              <button class="tab" id="t-london" role="tab" aria-selected="false" aria-controls="p-london" tabindex="-1"><span class="tab-icon">L</span><span><strong>London breakout</strong><small>Asian range → London</small></span><span class="pill">Off</span></button>
+              <button class="tab" id="t-pullback" role="tab" aria-selected="false" aria-controls="p-pullback" tabindex="-1"><span class="tab-icon">T</span><span><strong>Trend pullback</strong><small>EMA200 + RSI reset</small></span><span class="pill">Off</span></button>
+              <button class="tab" id="t-cross" role="tab" aria-selected="false" aria-controls="p-cross" tabindex="-1"><span class="tab-icon">E</span><span><strong>EMA cross</strong><small>Fast/slow crossover</small></span><span class="pill">Off</span></button>
+              <button class="tab" id="t-scalper" role="tab" aria-selected="false" aria-controls="p-scalper" tabindex="-1"><span class="tab-icon">M</span><span><strong>Scalper</strong><small>M5 entry + M15 trend</small></span><span class="pill">Off</span></button>
+            </div>
+            <div>
+              <article class="panel" id="p-smc" role="tabpanel" aria-labelledby="t-smc">
+                <div class="panel-top"><div><div class="label">Main strategy · priority 1</div><h3>SMC retest</h3><p>Finds a break of a prior swing, marks an order block near the impulse origin, then waits for a directional retest.</p></div><span class="badge live">Default enabled</span></div>
+                <div class="rule"></div><div class="columns"><div><h4>BUY conditions</h4><ol><li>A closed bar breaks above a prior swing high.</li><li>RR13 marks the bullish order block.</li><li>A later candle retests the zone and closes bullish above its lower edge.</li><li>Market BUY follows unless limit mode is enabled.</li></ol></div><div><h4>Stop &amp; interaction</h4><ul><li>Stop beyond the block with a 0.2 ATR buffer.</li><li>Setup expires after 30 signal-timeframe bars by default.</li><li>Stops wider than 3 ATR are skipped.</li><li>Optional mode places a BUY LIMIT at the block edge.</li></ul></div></div>
+                <div class="panel-note"><strong>With others:</strong> First main-strategy priority. If SMC signals and a later filter blocks it, lower-priority strategies are not tried on that bar.</div>
+              </article>
+              <article class="panel" id="p-london" role="tabpanel" aria-labelledby="t-london" hidden>
+                <div class="panel-top"><div><div class="label">Main strategy · priority 2</div><h3>London breakout</h3><p>Builds the Asian range from M15 bars, then looks for a confirmed break during the London window.</p></div><span class="badge">Off by default</span></div>
+                <div class="rule"></div><div class="columns"><div><h4>BUY conditions</h4><ol><li>Measure the 00:00–07:00 GMT range by default.</li><li>Between 07:00–10:00 GMT, a closed main-timeframe bar crosses above the range high.</li><li>Stop is at the midpoint; target is 3× stop distance by default.</li></ol></div><div><h4>Limits &amp; interaction</h4><ul><li>Skips a range wider than 4 ATR.</li><li>At most one breakout signal is marked per GMT day.</li><li>Higher-priority signals can prevent it from being selected.</li><li>A blocked crossing may still consume that day's attempt.</li></ul></div></div>
+                <div class="panel-note"><strong>With others:</strong> Checked after SMC. It does not get a fallback attempt if SMC wins or the selected signal is blocked.</div>
+              </article>
+              <article class="panel" id="p-pullback" role="tabpanel" aria-labelledby="t-pullback" hidden>
+                <div class="panel-top"><div><div class="label">Main strategy · priority 3</div><h3>Trend pullback</h3><p>Uses EMA200 for trend direction and an RSI cross to identify a pullback turning back with that trend.</p></div><span class="badge">Off by default</span></div>
+                <div class="rule"></div><div class="columns"><div><h4>BUY</h4><ul><li>Last closed price is above EMA200.</li><li>RSI(14) crosses upward through 40 from below.</li><li>Stop distance is ATR(14) × 1.5 by default.</li></ul></div><div><h4>SELL</h4><ul><li>Last closed price is below EMA200.</li><li>RSI(14) crosses downward through 60 from above.</li><li>Stop and target directions mirror the BUY.</li></ul></div></div>
+                <div class="panel-note"><strong>With others:</strong> Selected only if SMC and London Breakout have no signal on that bar.</div>
+              </article>
+              <article class="panel" id="p-cross" role="tabpanel" aria-labelledby="t-cross" hidden>
+                <div class="panel-top"><div><div class="label">Main strategy · priority 4</div><h3>EMA cross</h3><p>Checks a fast/slow moving-average crossover on closed bars. Defaults are EMA20 and EMA50.</p></div><span class="badge">Off by default</span></div>
+                <div class="rule"></div><div class="columns"><div><h4>BUY</h4><ul><li>EMA20 was at or below EMA50 on the prior closed bar.</li><li>EMA20 is above EMA50 on the latest closed bar.</li><li>Stop distance is ATR(14) × 1.5 by default.</li></ul></div><div><h4>SELL</h4><ul><li>EMA20 crosses below EMA50.</li><li>Stop and target are mirrored for a short.</li><li>Default target is three times stop distance.</li></ul></div></div>
+                <div class="panel-note"><strong>With others:</strong> Last among the main strategies. Any higher-priority signal takes precedence.</div>
+              </article>
+              <article class="panel" id="p-scalper" role="tabpanel" aria-labelledby="t-scalper" hidden>
+                <div class="panel-top"><div><div class="label">Separate entry engine</div><h3>Scalper</h3><p>Combines an M15 trend check with an M5 pullback and reclaim. Its loop is independent of main-strategy priority.</p></div><span class="badge">Off by default</span></div>
+                <div class="rule"></div><div class="columns"><div><h4>BUY</h4><ul><li>M15 close above EMA50; EMA50 rising.</li><li>M5 EMA9 above EMA21.</li><li>Recent pullback touches EMA21; latest bar closes bullish above EMA9.</li><li>Default risk 0.5%, target 3R.</li></ul></div><div><h4>Separate limits</h4><ul><li>At most two open scalps and 20 entries/day.</li><li>Two-bar cooldown by default.</li><li>20-point spread cap; stop capped at 3 ATR.</li><li>Can coexist with a main trade, so risks can overlap.</li></ul></div></div>
+                <div class="panel-note"><strong>With others:</strong> OnePositionOnly applies to main positions, not scalps. The scalper can open while a main trade exists.</div>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="section dark" id="combined">
+        <div class="wrap">
+          <div class="section-head"><div><div class="label">Together, not blended</div><h2>Main strategies compete by priority. The scalper runs beside them.</h2></div><p>RR13 does not use a vote across the four main signals. It selects the first nonzero signal, then tests whether that candidate is allowed.</p></div>
+          <div class="interaction-grid">
+            <div class="priority">
+              <div class="priority-row"><span>01</span><strong>SMC retest</strong><small>First choice</small></div>
+              <div class="priority-row"><span>02</span><strong>London breakout</strong><small>Second</small></div>
+              <div class="priority-row"><span>03</span><strong>Trend pullback</strong><small>Third</small></div>
+              <div class="priority-row"><span>04</span><strong>EMA cross</strong><small>Last main signal</small></div>
+              <div class="priority-row"><span>↗</span><strong>Scalper</strong><small>Separate M5/M15 loop</small></div>
+            </div>
+            <aside class="interaction-card"><h3>What happens on a crowded bar?</h3><p>If SMC and EMA Cross signal together, SMC is selected. If SMC then fails an AI, spread, or other filter, the main check ends for that bar. EMA Cross does not get a fallback attempt.</p><div class="callout"><strong>Risk overlap:</strong> A scalp can open while a main trade is active. The separate risk settings are not a combined account-wide risk cap.</div></aside>
+          </div>
+        </div>
+      </section>
+      <section class="section controls" id="controls">
+        <div class="wrap">
+          <div class="section-head"><div><div class="label">Risk &amp; trade controls</div><h2>Stops and limits are part of the entry logic.</h2></div><p>Initial defaults are shown. Saved terminal settings may override them, so verify the attached EA before use.</p></div>
+          <div class="cards">
+            <article class="card"><span class="value">1%</span><h3>Main strategy sizing</h3><p>Volume uses balance, configured risk, stop distance, and symbol tick values, rounded down to broker volume step.</p></article>
+            <article class="card"><span class="value">3R</span><h3>Default target</h3><p>Main trades target three times the stop. Breakeven starts at 1R; trailing starts at 2R with 1R distance.</p></article>
+            <article class="card"><span class="value">3%</span><h3>Daily loss lock</h3><p>Closes RR13 positions and blocks entries until the next broker-server day for the current symbol and magic number.</p></article>
+            <article class="card"><span class="value">3/day</span><h3>Main entry cap</h3><p>Three main entries/day by default. The scalper keeps a separate daily count.</p></article>
+            <article class="card"><span class="value">30 pts</span><h3>Main spread ceiling</h3><p>Main entries are skipped above the configured spread. The scalper has a separate 20-point ceiling.</p></article>
+            <article class="card"><span class="value">1 main</span><h3>Position check</h3><p>Limits main positions for the chart symbol and magic number. It does not stop a separate scalp from coexisting.</p></article>
+          </div>
+          <div class="risk-note"><span aria-hidden="true">!</span><div><strong>These are per-symbol controls, not portfolio-wide protection.</strong>Multiple charts can carry separate exposure. A fresh EA instance defaults to StartEnabled=false, but saved terminal state may change that.</div></div>
+        </div>
+      </section>
+      <section class="section ai" id="ai">
+        <div class="wrap">
+          <div class="section-head"><div><div class="label">Chart-specific M15 research</div><h2>Ubuntu studies the symbol attached in MT5.</h2></div><p>The Windows bridge sends five years of M15 bars for symbols with the RR13 EA attached. Ubuntu tests the SMC limit-order setup and publishes validated parameters. The EA alone can send orders.</p></div>
+          <div class="ai-grid">
+            <article class="ai-card"><span class="step-num">01</span><h3>Load history</h3><p>Python reads broker OHLC bars across M1 through D1.</p></article>
+            <article class="ai-card"><span class="step-num">02</span><h3>Train &amp; screen</h3><p>Walk-forward checks filter edges; version 2 can select up to 20 pairs.</p></article>
+            <article class="ai-card"><span class="step-num">03</span><h3>Write scores</h3><p>Live mode writes probabilities and thresholds into the terminal's MQL5 Files folder.</p></article>
+            <article class="ai-card"><span class="step-num">04</span><h3>Filter a signal</h3><p>EA checks direction, threshold, and age. Missing or stale files close the gate.</p></article>
+          </div>
+          <div class="ai-note"><p><strong>Five years of M15 data are required.</strong> The 60% out-of-sample win-rate threshold is a gate, not a promise. Until history and validation pass, the approval gate stays closed.</p><a class="button button-gold" href="/manual.html">Read the strategy and setup manual ↗</a></div>
+        </div>
+      </section>
+      <section class="section" id="testing">
+        <div class="wrap">
+          <div class="section-head"><div><div class="label">Testing &amp; reality check</div><h2>Know what a result includes.</h2></div><p>Python walk-forward analysis and MT5 Strategy Tester answer different questions. Neither promises future performance.</p></div>
+          <div class="testing-grid">
+            <article class="testing-card"><h3>Python analysis</h3><ul><li>Study compares basic patterns by timeframe and session.</li><li>Train evaluates long/short models on walk-forward splits.</li><li>Version 2 ranks stable historical results; the first screen still evaluates every candidate.</li><li>Spread cost defaults to zero unless configured.</li></ul></article>
+            <article class="testing-card"><h3>MT5 Strategy Tester</h3><ul><li>Simulates MQL5 rules over broker history.</li><li>This EA bypasses AI approval and live calendar news filtering in tester mode.</li><li>Verify server retcodes and actual positions; the CTrade boolean alone is not proof of a fill.</li><li>Test one strategy at a time before comparing combinations.</li></ul></article>
+          </div>
+        </div>
+      </section>
+      <section class="manual-end" id="manual">
+        <div class="wrap manual-end-inner">
+          <div><div class="label">Featured documentation</div><h2>The complete RR13 Strategy User Manual</h2><p>Detailed signal rules, strategy interactions, order sizing, risk controls, Python/AI setup, tester limitations, and troubleshooting—in one reference.</p></div>
+          <a class="button" href="/manual.html">Read the full manual ↗</a>
+        </div>
+      </section>
+    </main>
+    <footer class="footer"><div class="wrap footer-inner"><p>RR13 MetaTrader system · Strategy education and implementation reference.</p><a href="/manual.html">Open the strategy manual ↗</a></div></footer>
+  </div>
+  <script>
+    (function () {
+      var tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      var panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+      function activate(tab, focus) {
+        tabs.forEach(function (item) {
+          var selected = item === tab;
+          item.setAttribute('aria-selected', selected ? 'true' : 'false');
+          item.tabIndex = selected ? 0 : -1;
+        });
+        panels.forEach(function (panel) {
+          panel.hidden = panel.id !== tab.getAttribute('aria-controls');
+        });
+        if (focus) { tab.focus(); }
+      }
+      tabs.forEach(function (tab, index) {
+        tab.addEventListener('click', function () { activate(tab, false); });
+        tab.addEventListener('keydown', function (event) {
+          var next = index;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { next = (index + 1) % tabs.length; }
+          else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { next = (index - 1 + tabs.length) % tabs.length; }
+          else if (event.key === 'Home') { next = 0; }
+          else if (event.key === 'End') { next = tabs.length - 1; }
+          else { return; }
+          event.preventDefault();
+          activate(tabs[next], true);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
+
