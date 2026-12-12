@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Windows-side MT5 bridge: closed bars to Ubuntu and deal history to Vercel."""
+"""Windows-side MT5 bridge: attached-chart bars and deal history to Ubuntu."""
 from __future__ import annotations
 
 import argparse
@@ -47,6 +47,12 @@ def fetch_selection(url, token):
 def symbols_for(args):
     if args.symbols:
         return [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if args.follow_charts:
+        try:
+            return fetch_selection(args.selection_url, args.feed_token)
+        except Exception as exc:
+            print(f"Chart registrations not ready; waiting: {exc}")
+            return []
     if args.follow_selection:
         try:
             selected = fetch_selection(args.selection_url, args.feed_token)
@@ -71,18 +77,27 @@ def symbols_for(args):
 
 
 def send_bar_batch(url, token, symbol, tf, batch):
+    info = mt5.symbol_info(symbol)
+    point = float(getattr(info, "point", 0.0)) if info else 0.0
     bars = [{"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
-             "low": float(r["low"]), "close": float(r["close"])} for r in batch]
+             "low": float(r["low"]), "close": float(r["close"]),
+             "spread": float(r["spread"]) * point if "spread" in (r.dtype.names or ()) else 0.0}
+            for r in batch]
     post_json(url, token, {"symbol": symbol, "timeframe": tf, "bars": bars}, feed_request=True)
 
 
-def backfill(symbols, url, token, history_bars, last_bar):
+def backfill(symbols, url, token, history_bars, history_years, last_bar, timeframes=TIMEFRAMES):
     for symbol in symbols:
         if not mt5.symbol_select(symbol, True):
             print(f"Skip {symbol}: MT5 symbol_select failed: {mt5.last_error()}")
             continue
-        for tf in TIMEFRAMES:
-            rates = mt5.copy_rates_from_pos(symbol, getattr(mt5, "TIMEFRAME_" + tf), 1, history_bars)
+        for tf in timeframes:
+            if history_bars > 0:
+                rates = mt5.copy_rates_from_pos(symbol, getattr(mt5, "TIMEFRAME_" + tf), 1, history_bars)
+            else:
+                end = datetime.now(timezone.utc)
+                start = end - timedelta(days=round(history_years * 365.25))
+                rates = mt5.copy_rates_range(symbol, getattr(mt5, "TIMEFRAME_" + tf), start, end)
             if rates is None or len(rates) == 0:
                 print(f"Skip history {symbol} {tf}: {mt5.last_error()}")
                 continue
@@ -95,9 +110,9 @@ def backfill(symbols, url, token, history_bars, last_bar):
                 print(f"Upload failed {symbol} {tf}: {exc}")
 
 
-def sync_new_bars(symbols, url, token, last_bar):
+def sync_new_bars(symbols, url, token, last_bar, timeframes=TIMEFRAMES):
     for symbol in symbols:
-        for tf in TIMEFRAMES:
+        for tf in timeframes:
             rates = mt5.copy_rates_from_pos(symbol, getattr(mt5, "TIMEFRAME_" + tf), 1, 5)
             if rates is None or len(rates) == 0:
                 continue
@@ -204,15 +219,17 @@ def main():
     p.add_argument("--terminal", default="", help="optional path to terminal64.exe")
     p.add_argument("--symbols", default="", help="comma-separated broker symbols")
     p.add_argument("--all-forex", action="store_true", help="sync every broker Forex symbol")
+    p.add_argument("--follow-charts", action="store_true", help="sync only symbols with a recently attached RR13 EA chart")
     p.add_argument("--selection-file", default="rr13_pair_selection.json")
     p.add_argument("--follow-selection", action="store_true", help="read the protected active pair list from Ubuntu")
-    p.add_argument("--history-bars", type=int, default=30000)
+    p.add_argument("--history-bars", type=int, default=0, help="fixed history count; 0 downloads --history-years")
+    p.add_argument("--history-years", type=float, default=5.0, help="backfill this many years for each selected timeframe")
     p.add_argument("--feed-url", default=os.environ.get("RR13_FEED_URL", ""), help="Ubuntu /api/bars URL")
     p.add_argument("--feed-token", default=os.environ.get("RR13_FEED_TOKEN", ""))
     p.add_argument("--feed-ca", default=os.environ.get("RR13_FEED_CA", ""), help="CA certificate file for the Ubuntu feed TLS endpoint")
     p.add_argument("--selection-url", default=os.environ.get("RR13_SELECTION_URL", ""), help="Ubuntu /api/selection URL")
     p.add_argument("--selection-refresh", type=int, default=300, help="seconds between active pair list checks")
-    p.add_argument("--trades-url", default=os.environ.get("RR13_TRADES_URL", ""), help="Vercel /api/trades URL")
+    p.add_argument("--trades-url", default=os.environ.get("RR13_TRADES_URL", ""), help="Ubuntu /api/trades URL")
     p.add_argument("--trade-token", default=os.environ.get("RR13_TRADE_TOKEN", ""))
     p.add_argument("--magic", type=int, default=130013)
     p.add_argument("--history-days", type=int, default=365, help="closed trade history to backfill; 0 means all available")
@@ -222,30 +239,44 @@ def main():
     FEED_SSL_CONTEXT = ssl.create_default_context(cafile=args.feed_ca) if args.feed_ca else None
     if not args.feed_url or not args.feed_token:
         p.error("--feed-url and RR13_FEED_TOKEN are required")
-    if args.follow_selection and not args.selection_url:
+    if args.follow_charts and (args.all_forex or args.symbols):
+        p.error("--follow-charts cannot be combined with --all-forex or --symbols")
+    if (args.follow_selection or args.follow_charts) and not args.selection_url:
         args.selection_url = args.feed_url.rsplit("/", 1)[0] + "/selection"
     if not mt5.initialize(path=args.terminal or None):
         sys.exit(f"MT5 initialize failed: {mt5.last_error()} (run this on the Windows terminal host)")
     symbols = symbols_for(args)
-    if not symbols:
+    if not symbols and not args.follow_charts:
         sys.exit("No symbols selected")
-    print(f"Bridge connected to MT5; symbols={len(symbols)}, timeframes={len(TIMEFRAMES)}.")
+    timeframes = ("M15",) if args.follow_charts else TIMEFRAMES
+    print(f"Bridge connected to MT5; chart symbols={len(symbols)}, timeframes={','.join(timeframes)}.")
     last_bar, sent = {}, {}
-    backfill(symbols, args.feed_url, args.feed_token, args.history_bars, last_bar)
+    backfilled = set()
+    if symbols:
+        backfill(symbols, args.feed_url, args.feed_token, args.history_bars, args.history_years, last_bar, timeframes)
+        backfilled.update(symbols)
+    elif args.follow_charts:
+        print("Waiting for an RR13 EA to attach to a chart...")
     last_selection_check = time.monotonic()
     try:
         while True:
-            if args.follow_selection and time.monotonic() - last_selection_check >= max(30, args.selection_refresh):
+            if (args.follow_selection or args.follow_charts) and time.monotonic() - last_selection_check >= max(30, args.selection_refresh):
                 last_selection_check = time.monotonic()
                 try:
                     selected = fetch_selection(args.selection_url, args.feed_token)
-                    if selected and selected != symbols:
+                    new_symbols = [s for s in selected if s not in backfilled]
+                    if new_symbols:
+                        print(f"EA chart attached; backfilling {len(new_symbols)} chart symbol(s) for {args.history_years:g} years.")
+                        backfill(new_symbols, args.feed_url, args.feed_token, args.history_bars, args.history_years, last_bar, timeframes)
+                        backfilled.update(new_symbols)
+                    if selected != symbols:
                         symbols = selected
-                        print(f"Ubuntu pair selection updated; bridge now syncing {len(symbols)} selected pair(s).")
+                        print(f"Active chart list updated; syncing {len(symbols)} attached chart symbol(s).")
                 except Exception as exc:
                     print(f"Pair selection refresh failed; keeping {len(symbols)} current pair(s): {exc}")
-            sync_new_bars(symbols, args.feed_url, args.feed_token, last_bar)
-            sync_trades(args, sent)
+            if symbols:
+                sync_new_bars(symbols, args.feed_url, args.feed_token, last_bar, timeframes)
+                sync_trades(args, sent)
             time.sleep(max(5, args.every))
     except KeyboardInterrupt:
         print("Bridge stopped by user.")
