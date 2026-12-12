@@ -2,6 +2,8 @@
 
 This project contains the RR13 MetaTrader 5 Expert Advisor and a Python tool for historical analysis, model training, and live AI scores.
 
+See the [RR13 Strategy User Manual](docs/rr13-strategy-user-manual.md) for strategy rules, interactions, filters, risk controls, AI scoring, and testing limits.
+
 ## Requirements
 
 - Windows with MetaTrader 5 installed and connected to a broker account
