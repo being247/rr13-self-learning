@@ -1,0 +1,26 @@
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+
+# Local training outputs and market history
+rr13_model*.joblib
+rr13_study_*.csv
+*_M1.csv
+*_M5.csv
+*_M15.csv
+*_M30.csv
+*_H1.csv
+*_H4.csv
+*_D1.csv
+RR13_*_ai.csv
+RR13_*_signals.csv
+
+# Compiled binaries, logs, and Python environments
+*.ex5
+*.log
+*.tmp
+__pycache__/
+.venv/
+venv/
+
