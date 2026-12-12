@@ -17,13 +17,13 @@ py -3 -m pip install -r requirements.txt
 
 ## Train pair models
 
-Run from this folder. This trains separate models for MT5 Forex-group symbols using 30,000 bars per timeframe and features aligned from M1 through D1:
+Run from this folder. The first all-pairs run evaluates the available MT5 Forex symbols using 30,000 bars per timeframe and features aligned from M1 through D1. It saves a selection of up to 20 pairs that pass the existing stable out-of-sample edge checks:
 
 ```powershell
-py -3 rr13_learn.py train --all-pairs --base M15 --bars 30000
+py -3 rr13_learn.py train --all-pairs --base M15 --bars 30000 --max-pairs 20
 ```
 
-Models are written as `rr13_model_<SYMBOL>.joblib`. They are local runtime artifacts and are excluded from Git.
+Because the first run must measure every candidate to rank them, it does not reduce the initial screening time. It writes `rr13_pair_selection.json` and `rr13_pair_rankings.csv`; later all-pairs training and live scoring use only the selected symbols. Use `--refresh-pairs` to screen all available pairs again. Models are written as `rr13_model_<SYMBOL>.joblib`. Runtime models and selection files are local artifacts and are excluded from Git.
 
 For CSV data, pass `--source csv --csv-dir <folder>`. Pair discovery uses files named `<SYMBOL>_M1.csv`; training expects data for each timeframe from M1 to D1.
 
