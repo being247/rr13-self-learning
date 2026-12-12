@@ -1,0 +1,25 @@
+[Unit]
+Description=RR13 fixed-M15 SMC learner for attached MT5 charts
+After=network-online.target rr13-feed.service rr13-site.service
+Wants=network-online.target rr13-feed.service rr13-site.service
+
+[Service]
+Type=simple
+User=rr13
+Group=rr13
+WorkingDirectory=/opt/rr13
+EnvironmentFile=/etc/rr13/rr13.env
+Environment=PYTHONUNBUFFERED=1
+Environment=RR13_RETRAIN_SECONDS=21600
+Environment=RR13_CHART_POLL_SECONDS=30
+ExecStart=/opt/rr13/.venv/bin/python /opt/rr13/rr13_chart_worker.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/rr13/data
+
+[Install]
+WantedBy=multi-user.target
+
