@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="RR13 trade activity log with one card per taken entry and a breakdown by strategy.">
+<title>RR13 | Trade Performance</title>
+<style>
+:root{--navy:#10233A;--gold:#C7A36B;--paper:#F4F2EC;--ink:#1D2B3B;--muted:#5E6A77;--line:#D9D5CA;--card:#FFFFFF;--green:#286a53;--red:#9a5146}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 Inter,"Segoe UI",Arial,sans-serif}a{color:inherit}
+header{background:var(--navy);color:#F8F6F1;border-bottom:1px solid #34485e}.top{max-width:1160px;margin:auto;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:18px}
+.brand{display:flex;align-items:center;gap:11px;color:inherit;text-decoration:none}.mark{width:42px;height:42px;border:1px solid var(--gold);border-radius:50%;display:grid;place-items:center;color:var(--gold);font:16px Georgia,serif}.brand strong{font:20px Georgia,serif;letter-spacing:.05em}.brand small{display:block;color:#c2cbd2;font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+nav{display:flex;gap:9px;flex-wrap:wrap}nav a{padding:8px 13px;border:1px solid #a7834f;border-radius:99px;color:var(--gold);text-decoration:none;font-size:12px;font-weight:700}
+.hero{background:var(--navy);color:#F8F6F1;padding:43px 24px 39px}.hero-in{max-width:1160px;margin:auto}.eyebrow{color:var(--gold);font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.hero h1{margin:10px 0 8px;font:500 clamp(38px,6vw,60px)/1.08 Georgia,serif;letter-spacing:-.035em}.hero p{max-width:750px;margin:0;color:#d2d9de;font-size:14px}
+main{max-width:1160px;margin:30px auto 70px;padding:0 24px}.toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:17px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.toolbar-copy strong{display:block;font:20px Georgia,serif}.toolbar-copy span{color:var(--muted);font-size:12px}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.button{min-height:40px;padding:9px 14px;border:1px solid transparent;border-radius:999px;font:700 12px inherit;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}.primary{background:var(--gold);color:#172334}.secondary{border-color:var(--line);background:#fff;color:var(--ink)}.button:hover{filter:brightness(.96)}input[type=file]{display:none}
+.notice{margin:14px 0;padding:13px 16px;border-left:3px solid var(--gold);border-radius:0 9px 9px 0;background:#f3e8d4;color:#674e26;font-size:12px}.notice strong{display:block;margin-bottom:3px}
+.status{min-height:22px;margin:0 0 12px;color:var(--muted);font-size:12px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin:16px 0}.stat{padding:18px;border:1px solid var(--line);border-radius:13px;background:var(--card)}.stat span{display:block;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}.stat strong{display:block;margin-top:6px;font:28px Georgia,serif}.section-head{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:29px 0 14px}.section-head h2{margin:0;font:500 30px Georgia,serif}.section-head p{margin:0;color:var(--muted);font-size:12px}
+.strategy-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.strategy{padding:15px;border:1px solid var(--line);border-radius:12px;background:#fbfaf6}.strategy span{color:#80613a;font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}.strategy strong{display:block;margin-top:5px;font:21px Georgia,serif}.strategy small{color:var(--muted);font-size:11px}
+.log-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:33px 0 12px}.log-head h2{margin:0;font:500 30px Georgia,serif}.filters{display:flex;gap:8px;flex-wrap:wrap}select,input[type=search]{min-height:39px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font:12px inherit}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.trade{position:relative;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:0 8px 24px #1723340a}.trade-top{display:flex;align-items:start;justify-content:space-between;gap:12px}.strategy-name{font:500 23px Georgia,serif}.symbol{margin-top:3px;color:var(--muted);font-size:11px}.direction{padding:5px 9px;border-radius:99px;font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}.buy{color:var(--green);background:#e4f1e9}.sell{color:var(--red);background:#f5e8e4}.trade-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px;padding-top:14px;border-top:1px solid #e8e4db}.trade-meta span{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.08em}.trade-meta strong{display:block;margin-top:3px;font-size:12px;font-weight:650}.trade-note{margin-top:13px;padding:10px 12px;border-radius:8px;background:#f6f4ef;color:#53606c;font-size:11px;overflow-wrap:anywhere}
+.empty{padding:42px 22px;border:1px dashed #b9b3a6;border-radius:14px;background:#fbfaf6;text-align:center}.empty strong{display:block;font:24px Georgia,serif}.empty p{max-width:560px;margin:9px auto 0;color:var(--muted);font-size:13px}.empty code{padding:2px 5px;border-radius:4px;background:#ece9e0}
+footer{padding:24px;background:#0b1a2b;color:#c2cbd2;font-size:11px}footer div{max-width:1160px;margin:auto;display:flex;justify-content:space-between;gap:15px}
+:focus-visible{outline:3px solid #d7b679;outline-offset:3px}
+@media(max-width:800px){.stats{grid-template-columns:repeat(2,1fr)}.strategy-grid{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}}
+@media(max-width:520px){.top{padding:11px 15px}.hero{padding:34px 16px}main{padding:0 14px;margin-top:18px}.toolbar{align-items:flex-start}.actions{width:100%}.actions .button{flex:1}.stats{gap:8px}.stat{padding:14px}.stat strong{font-size:24px}.strategy-grid{grid-template-columns:1fr 1fr}.section-head{display:block}.section-head p{margin-top:6px}.log-head h2{font-size:26px}footer div{flex-direction:column}}
+</style>
+</head>
+<body>
+<header><div class="top"><a class="brand" href="index.html"><span class="mark">RR13</span><span><strong>RR13</strong><small>Trade performance</small></span></a><nav aria-label="Site navigation"><a href="index.html">Website</a><a href="manual.html">Strategy manual</a></nav></div></header>
+<section class="hero"><div class="hero-in"><div class="eyebrow">RR13 · Trade activity</div><h1>Every entry, with its strategy.</h1><p>Import RR13 trade signal CSV files to build a searchable card log, grouped by strategy. Your imported activity stays in this browser.</p></div></section>
+<main>
+  <section class="toolbar" aria-label="Import and export trade logs">
+    <div class="toolbar-copy"><strong>Load MT5 activity</strong><span>Choose one or more RR13 signal CSV files from the terminal.</span></div>
+    <div class="actions"><label class="button primary" for="csvFiles">Import CSV files</label><button class="button secondary" id="exportBtn" type="button">Export log</button><button class="button secondary" id="clearBtn" type="button">Clear this browser</button></div>
+    <input id="csvFiles" type="file" accept=".csv,text/csv" multiple>
+  </section>
+  <aside class="notice"><strong>What the MT5 file contains</strong>RR13 writes an entry row with time, strategy, direction, and status to <code>RR13_SYMBOL_signals.csv</code> in MT5’s <code>MQL5\Files</code> folder. This source log does not include closed-trade profit/loss or prove the broker filled an order. Confirm fills and results in MT5 history.</aside>
+  <p class="status" id="status" role="status" aria-live="polite">No log imported yet. Select the CSV file from your MT5 terminal.</p>
+  <section class="stats" aria-label="Trade log summary">
+    <div class="stat"><span>Taken entries</span><strong id="totalCount">0</strong></div><div class="stat"><span>Strategies used</span><strong id="strategyCount">0</strong></div><div class="stat"><span>Symbols logged</span><strong id="symbolCount">0</strong></div><div class="stat"><span>Latest entry</span><strong id="latestDate">—</strong></div>
+  </section>
+  <section><div class="section-head"><div><div class="eyebrow">Strategy cards</div><h2>Entries by strategy</h2></div><p id="strategyCaption">Import a log to see strategy totals.</p></div><div class="strategy-grid" id="strategyGrid"></div></section>
+  <section><div class="log-head"><h2>Taken entry log</h2><div class="filters"><select id="strategyFilter" aria-label="Filter by strategy"><option value="">All strategies</option></select><input id="search" type="search" placeholder="Search symbol or direction" aria-label="Search trade log"></div></div><div class="cards" id="tradeCards"></div></section>
+  <section class="empty" id="emptyState"><strong>No trade activity loaded</strong><p>In MT5, open <b>File → Open Data Folder → MQL5 → Files</b>, select the <code>RR13_SYMBOL_signals.csv</code> file for your chart symbol, then import it above. Rows marked as taken appear here as cards.</p></section>
+</main>
+<footer><div><span>RR13 MetaTrader system · Imported records are stored only in this browser.</span><a href="index.html">Return to website ↑</a></div></footer>
+<script>
+(function(){
+  "use strict";
+  var KEY="rr13-performance-trades-v1", records=[];
+  var statusEl=document.getElementById("status");
+  function safeLoad(){try{var raw=localStorage.getItem(KEY);return raw?JSON.parse(raw):[];}catch(e){return [];}}
+  function save(){try{localStorage.setItem(KEY,JSON.stringify(records));}catch(e){statusEl.textContent="Browser storage is unavailable. Export your CSV to keep a separate copy.";}}
+  function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+  function parseCSV(text){
+    var rows=[],row=[],field="",quoted=false;
+    for(var i=0;i<text.length;i++){
+      var c=text[i],next=text[i+1];
+      if(quoted){if(c==='"'&&next==='"'){field+='"';i++;}else if(c==='"'){quoted=false;}else{field+=c;}}
+      else if(c==='"'){quoted=true;}
+      else if(c===","){row.push(field);field="";}
+      else if(c==="\n"){row.push(field);rows.push(row);row=[];field="";}
+      else if(c!=="\r"){field+=c;}
+    }
+    if(field.length||row.length){row.push(field);rows.push(row);}
+    return rows.filter(function(r){return r.some(function(v){return v.trim()!=="";});});
+  }
+  function getSymbol(name){
+    var clean=name.replace(/\\/g,"/").split("/").pop();
+    var match=clean.match(/^RR13_(.+)_signals\.csv$/i);
+    return match?match[1]:"Unknown";
+  }
+  function keyFor(t){return [t.symbol,t.time,t.strategy,t.direction,t.note].join("|").toLowerCase();}
+  function parseFile(file,text){
+    var rows=parseCSV(text);
+    if(rows.length<2)throw new Error(file.name+": no data rows found.");
+    var headers=rows.shift().map(function(h){return h.trim().toLowerCase();});
+    var idx={};headers.forEach(function(h,i){idx[h]=i;});
+    ["time","strategy","direction","taken"].forEach(function(h){if(idx[h]===undefined)throw new Error(file.name+": missing required column “"+h+"”.");});
+    var symbol=getSymbol(file.name);
+    return rows.map(function(r){
+      var get=function(k){return String(r[idx[k]]||"").trim();};
+      var taken=get("taken").toLowerCase();
+      return {time:get("time"),strategy:get("strategy")||"Unknown",direction:get("direction")||"unknown",taken:/^(1|true|yes|taken)$/.test(taken),note:idx.note===undefined?"":get("note"),symbol:symbol};
+    }).filter(function(t){return t.taken&&t.time;});
+  }
+  function sortNewest(a,b){return String(b.time).localeCompare(String(a.time));}
+  function render(){
+    records.sort(sortNewest);
+    var strategies={},symbols={};
+    records.forEach(function(t){strategies[t.strategy]=(strategies[t.strategy]||0)+1;symbols[t.symbol]=true;});
+    document.getElementById("totalCount").textContent=records.length;
+    document.getElementById("strategyCount").textContent=Object.keys(strategies).length;
+    document.getElementById("symbolCount").textContent=Object.keys(symbols).length;
+    document.getElementById("latestDate").textContent=records.length?records[0].time.slice(0,10):"—";
+    document.getElementById("strategyCaption").textContent=records.length?Object.keys(strategies).length+" strategies · "+records.length+" taken entries":"Import a log to see strategy totals.";
+    var grid=document.getElementById("strategyGrid");
+    grid.innerHTML=Object.keys(strategies).sort(function(a,b){return strategies[b]-strategies[a];}).map(function(s){
+      return '<article class="strategy"><span>Strategy</span><strong>'+esc(s)+'</strong><small>'+strategies[s]+' taken '+(strategies[s]===1?"entry":"entries")+'</small></article>';
+    }).join("");
+    var filter=document.getElementById("strategyFilter"),old=filter.value;
+    filter.innerHTML='<option value="">All strategies</option>'+Object.keys(strategies).sort().map(function(s){return '<option value="'+esc(s)+'">'+esc(s)+'</option>';}).join("");
+    if(strategies[old])filter.value=old;
+    var query=document.getElementById("search").value.trim().toLowerCase();
+    var selected=filter.value;
+    var visible=records.filter(function(t){return (!selected||t.strategy===selected)&&(!query||[t.symbol,t.direction,t.strategy,t.time,t.note].join(" ").toLowerCase().includes(query));});
+    document.getElementById("tradeCards").innerHTML=visible.map(function(t){
+      var side=t.direction.toLowerCase(),cls=side==="buy"?"buy":(side==="sell"?"sell":"");
+      return '<article class="trade"><div class="trade-top"><div><div class="strategy-name">'+esc(t.strategy)+'</div><div class="symbol">'+esc(t.symbol)+'</div></div><span class="direction '+cls+'">'+esc(t.direction)+'</span></div><div class="trade-meta"><div><span>Entry logged</span><strong>'+esc(t.time)+'</strong></div><div><span>Record state</span><strong>Accepted by EA</strong></div></div>'+(t.note?'<div class="trade-note">'+esc(t.note)+'</div>':"")+'</article>';
+    }).join("");
+    document.getElementById("emptyState").hidden=visible.length>0;
+  }
+  document.getElementById("csvFiles").addEventListener("change",async function(event){
+    var files=Array.from(event.target.files||[]);if(!files.length)return;
+    var incoming=[];
+    try{
+      for(var i=0;i<files.length;i++){incoming=incoming.concat(parseFile(files[i],await files[i].text()));}
+      var seen={};records.concat(incoming).forEach(function(t){seen[keyFor(t)]=t;});
+      records=Object.keys(seen).map(function(k){return seen[k];}).sort(sortNewest);save();render();
+      statusEl.textContent="Imported "+incoming.length+" taken "+(incoming.length===1?"entry":"entries")+" from "+files.length+" file"+(files.length===1?"":"s")+". Duplicate rows were merged.";
+    }catch(err){statusEl.textContent="Import failed: "+err.message;}
+    event.target.value="";
+  });
+  document.getElementById("strategyFilter").addEventListener("change",render);
+  document.getElementById("search").addEventListener("input",render);
+  document.getElementById("clearBtn").addEventListener("click",function(){
+    if(!records.length)return;
+    if(window.confirm("Delete all imported RR13 activity saved in this browser?")){records=[];save();render();statusEl.textContent="Browser trade log cleared.";}
+  });
+  document.getElementById("exportBtn").addEventListener("click",function(){
+    var csv=["time,strategy,direction,taken,note,symbol"].concat(records.map(function(t){
+      return [t.time,t.strategy,t.direction,"1",t.note,t.symbol].map(function(v){return '"'+String(v).replace(/"/g,'""')+'"';}).join(",");
+    })).join("\r\n");
+    var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="rr13-performance.csv";a.click();URL.revokeObjectURL(a.href);
+  });
+  records=safeLoad();render();
+})();
+</script>
+</body></html>
