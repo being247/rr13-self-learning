@@ -71,7 +71,7 @@ The dashboard at `/performance.html` requires its password, reads an HttpOnly se
 1. Use Ubuntu with a persistent disk and a dedicated `rr13` account. Copy the project files there and create a Python virtual environment.
 2. Install `requirements.txt`; the Ubuntu worker uses SQLite and does **not** install/import the Windows-only MetaTrader5 package for `--source sqlite`.
 3. Configure `/etc/rr13/rr13.env` with `RR13_FEED_TOKEN`, `RR13_SCORE_API_URL=https://<your-vercel-domain>/api/scores`, and `RR13_SCORE_TOKEN`. Use long random secrets; keep the file readable only by root and the `rr13` service account.
-4. Configure Caddy (or another TLS reverse proxy) to proxy a dedicated feed hostname to `127.0.0.1:8787`. The feed service binds localhost; do not expose the Uvicorn port directly. Set `RR13_FEED_URL=https://<feed-hostname>/api/bars` and the same feed token on Windows.
+4. Configure Caddy (or another TLS reverse proxy) to proxy the VPS IP or feed hostname to `127.0.0.1:8787`. The feed service binds localhost; do not expose the Uvicorn port directly. For a raw IP, use Caddy's internal CA and configure the Windows bridge with the exported root certificate via `--feed-ca`. Set `RR13_FEED_URL=https://<Ubuntu-public-IP>/api/bars` and the same feed token on Windows.
 5. Enable `rr13-feed.service` first. After Windows has backfilled the initial bars and `/api/status` reports data, enable `rr13-worker.service`. SQLite lives at `/opt/rr13/data/rr13_market.db`; model files and pair-selection files live under `/opt/rr13`.
 
 The worker screens available cached symbols and retains up to 20 that pass the configured out-of-sample criteria. The Windows bridge must first backfill the candidate symbols/timeframes. Starting the Ubuntu worker before bars arrive will fail/skip training; start the worker after the initial backfill or restart it after the cache is populated. If refreshing the pair selection, stop the worker, run a fresh training screen, then restart it.
@@ -92,7 +92,7 @@ The static site and Functions run on Vercel. The long-running learner and MT5 br
 ## Safe startup order
 
 1. Create Vercel Blob and set the four Vercel environment variables. Deploy the `site` branch and note the site domain.
-2. Configure the Ubuntu feed receiver, TLS proxy, feed token, DB path, score API URL, and score token. Confirm `/health` is reachable over HTTPS.
+2. Configure the Ubuntu feed receiver, TLS proxy, feed token, DB path, score API URL, and score token. Confirm `/health` is reachable over HTTPS. For a raw-IP Caddy certificate, copy Caddy's public root certificate to Windows and pass its file path as `--feed-ca` (or `RR13_FEED_CA`).
 3. Configure Windows environment variables, then run the MT5 bridge with `--all-forex` to backfill bars and begin the live feed. Confirm Ubuntu `/api/status` reports symbols and bars.
 4. Start or restart Ubuntu training/scoring after the data cache exists. Confirm new scores are published and fresh.
 5. In MT5, add the Vercel site domain to the WebRequest allowlist. Enter score URL/token and set `AIBaseTF=PERIOD_M15`. Confirm fresh score reads in the Experts log before turning on the AI gate.

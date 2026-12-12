@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import sys
 import time
 import urllib.error
@@ -17,15 +18,17 @@ TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
 STRATEGIES = {"smc": "SMC", "lb": "London Breakout", "tpb": "Trend Pullback",
               "ema": "EMA Cross", "scalp": "Scalper"}
 BATCH_SIZE = 5000
+FEED_SSL_CONTEXT = None
 
 
-def post_json(url, token, payload):
+def post_json(url, token, payload, feed_request=False):
     body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Authorization": "Bearer " + token,
         "Content-Type": "application/json",
     })
-    with urllib.request.urlopen(req, timeout=20) as response:
+    context = FEED_SSL_CONTEXT if feed_request else None
+    with urllib.request.urlopen(req, timeout=20, context=context) as response:
         response.read()
         if response.status < 200 or response.status >= 300:
             raise RuntimeError(f"{url} returned HTTP {response.status}")
@@ -33,7 +36,7 @@ def post_json(url, token, payload):
 
 def fetch_selection(url, token):
     req = urllib.request.Request(url, method="GET", headers={"Authorization": "Bearer " + token})
-    with urllib.request.urlopen(req, timeout=12) as response:
+    with urllib.request.urlopen(req, timeout=12, context=FEED_SSL_CONTEXT) as response:
         data = json.loads(response.read().decode("utf-8"))
     symbols = data.get("selected_symbols", [])
     if not isinstance(symbols, list):
@@ -70,7 +73,7 @@ def symbols_for(args):
 def send_bar_batch(url, token, symbol, tf, batch):
     bars = [{"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
              "low": float(r["low"]), "close": float(r["close"])} for r in batch]
-    post_json(url, token, {"symbol": symbol, "timeframe": tf, "bars": bars})
+    post_json(url, token, {"symbol": symbol, "timeframe": tf, "bars": bars}, feed_request=True)
 
 
 def backfill(symbols, url, token, history_bars, last_bar):
@@ -206,6 +209,7 @@ def main():
     p.add_argument("--history-bars", type=int, default=30000)
     p.add_argument("--feed-url", default=os.environ.get("RR13_FEED_URL", ""), help="Ubuntu /api/bars URL")
     p.add_argument("--feed-token", default=os.environ.get("RR13_FEED_TOKEN", ""))
+    p.add_argument("--feed-ca", default=os.environ.get("RR13_FEED_CA", ""), help="CA certificate file for the Ubuntu feed TLS endpoint")
     p.add_argument("--selection-url", default=os.environ.get("RR13_SELECTION_URL", ""), help="Ubuntu /api/selection URL")
     p.add_argument("--selection-refresh", type=int, default=300, help="seconds between active pair list checks")
     p.add_argument("--trades-url", default=os.environ.get("RR13_TRADES_URL", ""), help="Vercel /api/trades URL")
@@ -214,6 +218,8 @@ def main():
     p.add_argument("--history-days", type=int, default=365, help="closed trade history to backfill; 0 means all available")
     p.add_argument("--every", type=int, default=30)
     args = p.parse_args()
+    global FEED_SSL_CONTEXT
+    FEED_SSL_CONTEXT = ssl.create_default_context(cafile=args.feed_ca) if args.feed_ca else None
     if not args.feed_url or not args.feed_token:
         p.error("--feed-url and RR13_FEED_TOKEN are required")
     if args.follow_selection and not args.selection_url:
