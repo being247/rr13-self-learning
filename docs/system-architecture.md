@@ -23,6 +23,7 @@ flowchart LR
   MT5 --> EA[RR13 EA: strategies and execution]
   MT5 --> Bridge[Windows Python bridge]
   Bridge -->|Bearer token, closed OHLC bars| Feed[Ubuntu FastAPI receiver]
+  Feed -->|Bearer token, selected pair list after ranking| Bridge
   Feed -->|upsert by symbol, timeframe, UTC| DB[(SQLite market cache)]
   DB --> Learner[Ubuntu RR13 learner and scorer]
   Learner -->|Bearer token, score protocol RR13AI1| ScoreAPI[Vercel score API]
@@ -79,7 +80,7 @@ The worker screens available cached symbols and retains up to 20 that pass the c
 
 1. Keep MT5 logged into the intended account and enable Algo Trading only when ready. The EA magic number and bridge `--magic` must match (default `130013`).
 2. Install the bridge requirements on Windows (`MetaTrader5` must match that terminal installation). Set `RR13_FEED_URL`, `RR13_FEED_TOKEN`, `RR13_TRADES_URL=https://<your-vercel-domain>/api/trades`, and `RR13_TRADE_TOKEN` as protected environment variables or use a local secrets file outside the repository.
-3. For initial all-pair screening, start with `py -3.12 rr13_mt5_bridge.py --all-forex`. This transfers broker Forex history for all seven timeframes (up to 30,000 closed bars each) and then keeps sending new bars and trade snapshots. Initial transfer size and time depend on broker symbol count and MT5 history availability. After pair selection is produced, use the selected-symbol list to reduce ongoing bridge traffic.
+3. For initial all-pair screening, start with `py -3.12 rr13_mt5_bridge.py --all-forex --follow-selection`. This transfers broker Forex history for all seven timeframes (up to 30,000 closed bars each), then polls Ubuntu's protected `/api/selection` endpoint every five minutes and automatically narrows ongoing candle sync to the selected list after training. Initial transfer size and time depend on broker symbol count and MT5 history availability.
 4. Keep the bridge alive under a Windows service/task supervisor and monitor its log. It needs to remain connected to the same logged-in MT5 terminal as the EA.
 
 ### Vercel

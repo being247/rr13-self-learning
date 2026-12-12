@@ -8,6 +8,10 @@ rr13_model*.joblib
 rr13_pair_selection.json
 rr13_pair_rankings.csv
 rr13_study_*.csv
+data/*.db
+data/*.db-shm
+data/*.db-wal
+scores/
 *_M1.csv
 *_M5.csv
 *_M15.csv

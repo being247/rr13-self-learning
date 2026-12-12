@@ -10,6 +10,7 @@ Group=rr13
 WorkingDirectory=/opt/rr13
 EnvironmentFile=/etc/rr13/rr13.env
 Environment=RR13_MARKET_DB=/opt/rr13/data/rr13_market.db
+Environment=RR13_SELECTION_FILE=/opt/rr13/rr13_pair_selection.json
 ExecStart=/opt/rr13/.venv/bin/uvicorn rr13_feed_server:app --host 127.0.0.1 --port 8787 --workers 1
 Restart=on-failure
 RestartSec=5

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 TF_NAMES = {"M1", "M5", "M15", "M30", "H1", "H4", "D1"}
 DB_PATH = Path(os.environ.get("RR13_MARKET_DB", "data/rr13_market.db"))
+SELECTION_PATH = Path(os.environ.get("RR13_SELECTION_FILE", "rr13_pair_selection.json"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="RR13 Market Feed", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -94,4 +95,24 @@ def status(authorization: Annotated[str | None, Header()] = None):
     except sqlite3.Error as exc:
         raise HTTPException(status_code=503, detail="Market cache unavailable") from exc
     return {"ok": True, "symbols": symbols, "bars": bars, "latest_bar_utc": newest}
+
+
+@app.get("/api/selection")
+def selection(authorization: Annotated[str | None, Header()] = None):
+    """Return the learner's currently selected symbols to the Windows bridge."""
+    authorize(authorization)
+    try:
+        import json
+        with SELECTION_PATH.open(encoding="utf-8") as f:
+            data = json.load(f)
+        selected = data.get("selected_symbols", [])
+        if not isinstance(selected, list):
+            raise ValueError("selected_symbols must be a list")
+        symbols = sorted({s for s in selected
+                          if isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", s)})
+        return {"selected_symbols": symbols, "updated_utc": data.get("updated_utc")}
+    except FileNotFoundError:
+        return {"selected_symbols": [], "updated_utc": None}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Pair selection unavailable") from exc
 

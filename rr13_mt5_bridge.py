@@ -31,9 +31,26 @@ def post_json(url, token, payload):
             raise RuntimeError(f"{url} returned HTTP {response.status}")
 
 
+def fetch_selection(url, token):
+    req = urllib.request.Request(url, method="GET", headers={"Authorization": "Bearer " + token})
+    with urllib.request.urlopen(req, timeout=12) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    symbols = data.get("selected_symbols", [])
+    if not isinstance(symbols, list):
+        raise RuntimeError("selection API returned an invalid selected_symbols field")
+    return sorted({s for s in symbols if isinstance(s, str) and s})
+
+
 def symbols_for(args):
     if args.symbols:
         return [s.strip() for s in args.symbols.split(",") if s.strip()]
+    if args.follow_selection:
+        try:
+            selected = fetch_selection(args.selection_url, args.feed_token)
+            if selected:
+                return selected
+        except Exception as exc:
+            print(f"Pair selection not ready; using initial symbol discovery: {exc}")
     if not args.all_forex and os.path.isfile(args.selection_file):
         with open(args.selection_file, encoding="utf-8") as f:
             selected = json.load(f).get("selected_symbols", [])
@@ -185,9 +202,12 @@ def main():
     p.add_argument("--symbols", default="", help="comma-separated broker symbols")
     p.add_argument("--all-forex", action="store_true", help="sync every broker Forex symbol")
     p.add_argument("--selection-file", default="rr13_pair_selection.json")
+    p.add_argument("--follow-selection", action="store_true", help="read the protected active pair list from Ubuntu")
     p.add_argument("--history-bars", type=int, default=30000)
     p.add_argument("--feed-url", default=os.environ.get("RR13_FEED_URL", ""), help="Ubuntu /api/bars URL")
     p.add_argument("--feed-token", default=os.environ.get("RR13_FEED_TOKEN", ""))
+    p.add_argument("--selection-url", default=os.environ.get("RR13_SELECTION_URL", ""), help="Ubuntu /api/selection URL")
+    p.add_argument("--selection-refresh", type=int, default=300, help="seconds between active pair list checks")
     p.add_argument("--trades-url", default=os.environ.get("RR13_TRADES_URL", ""), help="Vercel /api/trades URL")
     p.add_argument("--trade-token", default=os.environ.get("RR13_TRADE_TOKEN", ""))
     p.add_argument("--magic", type=int, default=130013)
@@ -196,6 +216,8 @@ def main():
     args = p.parse_args()
     if not args.feed_url or not args.feed_token:
         p.error("--feed-url and RR13_FEED_TOKEN are required")
+    if args.follow_selection and not args.selection_url:
+        args.selection_url = args.feed_url.rsplit("/", 1)[0] + "/selection"
     if not mt5.initialize(path=args.terminal or None):
         sys.exit(f"MT5 initialize failed: {mt5.last_error()} (run this on the Windows terminal host)")
     symbols = symbols_for(args)
@@ -204,8 +226,18 @@ def main():
     print(f"Bridge connected to MT5; symbols={len(symbols)}, timeframes={len(TIMEFRAMES)}.")
     last_bar, sent = {}, {}
     backfill(symbols, args.feed_url, args.feed_token, args.history_bars, last_bar)
+    last_selection_check = time.monotonic()
     try:
         while True:
+            if args.follow_selection and time.monotonic() - last_selection_check >= max(30, args.selection_refresh):
+                last_selection_check = time.monotonic()
+                try:
+                    selected = fetch_selection(args.selection_url, args.feed_token)
+                    if selected and selected != symbols:
+                        symbols = selected
+                        print(f"Ubuntu pair selection updated; bridge now syncing {len(symbols)} selected pair(s).")
+                except Exception as exc:
+                    print(f"Pair selection refresh failed; keeping {len(symbols)} current pair(s): {exc}")
             sync_new_bars(symbols, args.feed_url, args.feed_token, last_bar)
             sync_trades(args, sent)
             time.sleep(max(5, args.every))
