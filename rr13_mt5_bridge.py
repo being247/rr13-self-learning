@@ -243,7 +243,11 @@ def main():
         p.error("--follow-charts cannot be combined with --all-forex or --symbols")
     if (args.follow_selection or args.follow_charts) and not args.selection_url:
         args.selection_url = args.feed_url.rsplit("/", 1)[0] + "/selection"
-    if not mt5.initialize(path=args.terminal or None):
+    # The MetaTrader5 package uses its auto-discovery mode when initialize() is
+    # called without arguments. Passing path=None through the keyword can be
+    # rejected by some package/terminal combinations as an invalid path.
+    initialized = mt5.initialize(path=args.terminal) if args.terminal else mt5.initialize()
+    if not initialized:
         sys.exit(f"MT5 initialize failed: {mt5.last_error()} (run this on the Windows terminal host)")
     symbols = symbols_for(args)
     if not symbols and not args.follow_charts:
