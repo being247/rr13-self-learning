@@ -152,9 +152,21 @@ The Python program is separate from the order-entry logic:
 - A direction is approved only if it meets the default minimum of 150 trades, positive expectancy above 0.05R, positive results in both halves of the out-of-sample sample, and a t-statistic of at least 3. These are historical filters, not guarantees.
 - **Live mode** scores selected symbols and writes a file named RR13_SYMBOL_ai.csv (where SYMBOL is the broker's chart symbol) into the MT5 terminal's MQL5\Files folder. The EA checks the timestamp, direction probability, and model threshold. Missing, stale, or zero-edge files block that direction when the AI gate is on.
 
-In version 2, the first train --all-pairs --max-pairs 20 screening run evaluates all available candidate pairs because it needs historical results to rank them. It saves up to 20 qualifying symbols in rr13_pair_selection.json; subsequent all-pairs training and live scoring use that selection. Use --refresh-pairs to screen all available pairs again. The pair ranking is a screening aid, not a promise of profitability; selecting the best of many historical results can overstate future performance due to selection bias ([research on the Deflated Sharpe Ratio](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2460551)).
+With MT5 open and logged into the intended account, the version 2 first-screen command is:
 
-The AI gate is off by default. To use it, keep MT5 and Python live scoring connected to the same terminal, use the same --base and AIBaseTF, and enable UseAIGate only after confirming score files are being updated. Python's --spread defaults to zero, so supply realistic costs when training; otherwise historical labels omit spread costs.
+~~~powershell
+py -3.12 rr13_learn.py train --all-pairs --base M15 --bars 30000 --max-pairs 20
+~~~
+
+The first screening run evaluates every available candidate because it needs historical results to rank them. It saves up to 20 qualifying symbols in rr13_pair_selection.json and the full score table in rr13_pair_rankings.csv. The rank score is the lower of the two half-sample mean-R results for a direction that passed the existing edge checks. Subsequent all-pairs training and live scoring use the saved selection. Use --refresh-pairs to screen all available pairs again. The pair ranking is a screening aid, not a promise of profitability; selecting the best of many historical results can overstate future performance due to selection bias ([research on the Deflated Sharpe Ratio](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2460551)).
+
+To start the live score writer for the selected pairs:
+
+~~~powershell
+py -3.12 rr13_learn.py live --all-pairs --base M15 --every 30
+~~~
+
+Keep that process and MT5 running. Stop the live score writer with Ctrl+C. The AI gate is off by default. To use it, keep MT5 and Python live scoring connected to the same terminal, use the same --base and AIBaseTF, and enable UseAIGate only after confirming score files are being updated. The EA closes the gate if its file is older than AIMaxAgeBars (3 AI timeframe bars by default). Python's --spread defaults to zero, so supply realistic costs when training; otherwise historical labels omit spread costs.
 
 ## 8. Testing and known limits
 
