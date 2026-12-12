@@ -6,6 +6,7 @@ import hmac
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -25,6 +26,7 @@ class Bar(BaseModel):
     high: float
     low: float
     close: float
+    spread: float = Field(default=0, ge=0)
 
 
 class BarBatch(BaseModel):
@@ -41,7 +43,16 @@ def connect() -> sqlite3.Connection:
         "CREATE TABLE IF NOT EXISTS bars ("
         "symbol TEXT NOT NULL, timeframe TEXT NOT NULL, time INTEGER NOT NULL, "
         "open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL, close REAL NOT NULL, "
+        "spread REAL NOT NULL DEFAULT 0, "
         "PRIMARY KEY(symbol,timeframe,time))"
+    )
+    bar_columns = {row[1] for row in db.execute("PRAGMA table_info(bars)")}
+    if "spread" not in bar_columns:
+        db.execute("ALTER TABLE bars ADD COLUMN spread REAL NOT NULL DEFAULT 0")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS rr13_chart_requests ("
+        "symbol TEXT PRIMARY KEY, base_tf TEXT NOT NULL, first_seen INTEGER NOT NULL, "
+        "last_seen INTEGER NOT NULL, detached INTEGER NOT NULL DEFAULT 0)"
     )
     return db
 
@@ -71,13 +82,13 @@ def ingest_bars(batch: BarBatch, authorization: Annotated[str | None, Header()] 
     for bar in batch.bars:
         if bar.high < max(bar.open, bar.close, bar.low) or bar.low > min(bar.open, bar.close, bar.high):
             raise HTTPException(status_code=400, detail="Invalid OHLC bar")
-        rows.append((batch.symbol, batch.timeframe, bar.time, bar.open, bar.high, bar.low, bar.close))
+        rows.append((batch.symbol, batch.timeframe, bar.time, bar.open, bar.high, bar.low, bar.close, bar.spread))
     try:
         with connect() as db:
             db.executemany(
-                "INSERT INTO bars(symbol,timeframe,time,open,high,low,close) VALUES(?,?,?,?,?,?,?) "
+                "INSERT INTO bars(symbol,timeframe,time,open,high,low,close,spread) VALUES(?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(symbol,timeframe,time) DO UPDATE SET "
-                "open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close",
+                "open=excluded.open,high=excluded.high,low=excluded.low,close=excluded.close,spread=excluded.spread",
                 rows,
             )
     except sqlite3.Error as exc:
@@ -99,20 +110,19 @@ def status(authorization: Annotated[str | None, Header()] = None):
 
 @app.get("/api/selection")
 def selection(authorization: Annotated[str | None, Header()] = None):
-    """Return the learner's currently selected symbols to the Windows bridge."""
+    """Return only symbols whose EA has recently registered an attached chart."""
     authorize(authorization)
     try:
-        import json
-        with SELECTION_PATH.open(encoding="utf-8") as f:
-            data = json.load(f)
-        selected = data.get("selected_symbols", [])
-        if not isinstance(selected, list):
-            raise ValueError("selected_symbols must be a list")
-        symbols = sorted({s for s in selected
-                          if isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", s)})
-        return {"selected_symbols": symbols, "updated_utc": data.get("updated_utc")}
-    except FileNotFoundError:
-        return {"selected_symbols": [], "updated_utc": None}
-    except (OSError, ValueError) as exc:
+        now = int(time.time())
+        with connect() as db:
+            rows = db.execute(
+                "SELECT symbol,MAX(last_seen) FROM rr13_chart_requests "
+                "WHERE detached=0 AND last_seen>=? GROUP BY symbol ORDER BY symbol",
+                (now - 180,),
+            ).fetchall()
+        symbols = sorted({row[0] for row in rows if re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", row[0])})
+        updated = max((int(row[1]) for row in rows), default=None)
+        return {"selected_symbols": symbols, "updated_utc": updated}
+    except (OSError, sqlite3.Error, ValueError) as exc:
         raise HTTPException(status_code=503, detail="Pair selection unavailable") from exc
 
