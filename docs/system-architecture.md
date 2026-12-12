@@ -72,7 +72,7 @@ The dashboard at `/performance.html` requires its password, reads an HttpOnly se
 2. Install `requirements.txt`; the Ubuntu worker uses SQLite and does **not** install/import the Windows-only MetaTrader5 package for `--source sqlite`.
 3. Configure `/etc/rr13/rr13.env` with `RR13_FEED_TOKEN`, `RR13_SCORE_API_URL=https://<your-vercel-domain>/api/scores`, and `RR13_SCORE_TOKEN`. Use long random secrets; keep the file readable only by root and the `rr13` service account.
 4. Configure Caddy (or another TLS reverse proxy) to proxy a dedicated feed hostname to `127.0.0.1:8787`. The feed service binds localhost; do not expose the Uvicorn port directly. Set `RR13_FEED_URL=https://<feed-hostname>/api/bars` and the same feed token on Windows.
-5. Enable `rr13-feed.service` and `rr13-worker.service`. SQLite lives at `/opt/rr13/data/rr13_market.db`; model files and pair-selection files live under `/opt/rr13`.
+5. Enable `rr13-feed.service` first. After Windows has backfilled the initial bars and `/api/status` reports data, enable `rr13-worker.service`. SQLite lives at `/opt/rr13/data/rr13_market.db`; model files and pair-selection files live under `/opt/rr13`.
 
 The worker screens available cached symbols and retains up to 20 that pass the configured out-of-sample criteria. The Windows bridge must first backfill the candidate symbols/timeframes. Starting the Ubuntu worker before bars arrive will fail/skip training; start the worker after the initial backfill or restart it after the cache is populated. If refreshing the pair selection, stop the worker, run a fresh training screen, then restart it.
 
