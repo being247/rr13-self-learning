@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Ubuntu-hosted RR13 website APIs and static dashboard."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+DB_PATH = Path(os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db"))
+SITE_DIR = Path(os.environ.get("RR13_SITE_DIR", "/opt/rr13/site"))
+TIMEFRAMES = {"M1", "M5", "M15", "M30", "H1", "H4", "D1"}
+SYMBOL_RE = re.compile(r"^[A-Za-z0-9._#-]{1,32}$")
+TRADE_ID_RE = re.compile(r"^[A-Za-z0-9._#-]{1,64}$")
+app = FastAPI(title="RR13", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+class Score(BaseModel):
+    version: str = "RR13AI1"
+    symbol: str = Field(min_length=1, max_length=32)
+    base_tf: str
+    generated_utc: int = Field(gt=0)
+    bar_utc: int = Field(gt=0)
+    p_long: float = Field(ge=0, le=1)
+    p_short: float = Field(ge=0, le=1)
+    thr_long: float = Field(ge=0, le=1)
+    thr_short: float = Field(ge=0, le=1)
+    smc_ready: bool = False
+    smc_swing_len: int = Field(default=3, ge=1, le=20)
+    smc_lookback: int = Field(default=120, ge=20, le=1000)
+    smc_ob_max_age_bars: int = Field(default=30, ge=1, le=1000)
+    smc_sl_buffer_atr: float = Field(default=0.2, ge=0, le=10)
+    smc_max_sl_atr: float = Field(default=3.0, gt=0, le=20)
+    smc_win_rate: float = Field(default=0, ge=0, le=100)
+    smc_trades: int = Field(default=0, ge=0)
+
+
+class ChartPing(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    base_tf: str = "M15"
+
+
+def connect() -> sqlite3.Connection:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA busy_timeout=30000")
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS rr13_scores(
+        symbol TEXT NOT NULL, base_tf TEXT NOT NULL, payload TEXT NOT NULL,
+        updated_utc INTEGER NOT NULL, PRIMARY KEY(symbol,base_tf));
+      CREATE TABLE IF NOT EXISTS rr13_trades(
+        symbol TEXT NOT NULL, trade_id TEXT NOT NULL, payload TEXT NOT NULL,
+        opened_at TEXT NOT NULL, updated_utc INTEGER NOT NULL,
+        PRIMARY KEY(symbol,trade_id));
+      CREATE INDEX IF NOT EXISTS rr13_trades_opened_idx ON rr13_trades(opened_at DESC);
+      CREATE TABLE IF NOT EXISTS rr13_chart_requests(
+        symbol TEXT PRIMARY KEY, base_tf TEXT NOT NULL, first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL, detached INTEGER NOT NULL DEFAULT 0);
+    """)
+    return db
+
+
+def env_token(name: str) -> str:
+    value = os.environ.get(name, "")
+    if not value:
+        raise HTTPException(status_code=503, detail=f"{name} is not configured")
+    return value
+
+
+def require_bearer(value: str | None, name: str) -> None:
+    expected = env_token(name)
+    supplied = value.removeprefix("Bearer ") if value else ""
+    if not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+
+def session_signature(expiry: int) -> str:
+    secret = env_token("SESSION_SECRET").encode()
+    return hmac.new(secret, f"rr13-session-v1:{expiry}".encode(), hashlib.sha256).hexdigest()
+
+
+def has_session(request: Request) -> bool:
+    raw = request.cookies.get("rr13_session", "")
+    try:
+        expiry_text, signature = raw.split(".", 1)
+        expiry = int(expiry_text)
+    except (ValueError, TypeError):
+        return False
+    return expiry > int(time.time()) and hmac.compare_digest(signature, session_signature(expiry))
+
+
+def clean_trade(data: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Invalid trade record")
+    symbol = str(data.get("symbol", ""))
+    trade_id = str(data.get("trade_id", ""))
+    opened_at = str(data.get("opened_at", ""))
+    if not SYMBOL_RE.fullmatch(symbol) or not TRADE_ID_RE.fullmatch(trade_id):
+        raise HTTPException(status_code=400, detail="Invalid trade record")
+    if data.get("direction") not in {"buy", "sell"} or data.get("status") not in {"open", "closed"}:
+        raise HTTPException(status_code=400, detail="Invalid trade record")
+    try:
+        datetime.fromisoformat(opened_at.replace("Z", "+00:00"))
+        volume = float(data["volume"])
+        entry_price = float(data["entry_price"])
+        pnl = float(data["pnl"])
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(status_code=400, detail="Invalid trade record")
+    if volume <= 0 or not all(map(lambda x: x == x and abs(x) != float("inf"), (volume, entry_price, pnl))):
+        raise HTTPException(status_code=400, detail="Invalid trade record")
+    return {
+        "trade_id": trade_id,
+        "symbol": symbol,
+        "strategy": str(data.get("strategy", "SMC"))[:48],
+        "direction": data["direction"],
+        "status": data["status"],
+        "opened_at": opened_at,
+        "closed_at": data.get("closed_at"),
+        "volume": volume,
+        "entry_price": entry_price,
+        "exit_price": data.get("exit_price"),
+        "pnl": pnl,
+        "currency": str(data.get("currency", ""))[:8],
+        "close_reason": str(data.get("close_reason", ""))[:80],
+        "stop_loss": data.get("stop_loss"),
+        "take_profit": data.get("take_profit"),
+        "updated_utc": str(data.get("updated_utc") or datetime.now(timezone.utc).isoformat()),
+    }
+
+
+@app.middleware("http")
+async def set_no_store(request: Request, call_next):
+    response = await call_next(request)
+    no_store(response)
+    return response
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "service": "rr13-site"}
+
+
+@app.api_route("/api/scores", methods=["GET", "POST"])
+async def scores(request: Request, authorization: Annotated[str | None, Header()] = None):
+    require_bearer(authorization, "RR13_SCORE_TOKEN")
+    if request.method == "POST":
+        try:
+            score = Score.model_validate(await request.json())
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid score contract") from exc
+        if score.version != "RR13AI1" or not SYMBOL_RE.fullmatch(score.symbol) or score.base_tf not in TIMEFRAMES:
+            raise HTTPException(status_code=400, detail="Invalid score contract")
+        payload = score.model_dump()
+        with connect() as db:
+            db.execute("INSERT INTO rr13_scores VALUES(?,?,?,?) ON CONFLICT(symbol,base_tf) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc",
+                       (score.symbol, score.base_tf, json.dumps(payload, separators=(",", ":")), int(time.time())))
+        return JSONResponse({"ok": True, "symbol": score.symbol, "base_tf": score.base_tf}, status_code=202)
+    symbol = request.query_params.get("symbol", "")
+    base_tf = request.query_params.get("base_tf", "")
+    if not SYMBOL_RE.fullmatch(symbol) or base_tf not in TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="symbol and base_tf are required")
+    with connect() as db:
+        row = db.execute("SELECT payload FROM rr13_scores WHERE symbol=? AND base_tf=?", (symbol, base_tf)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Score not found")
+    return json.loads(row["payload"])
+
+
+@app.api_route("/api/trades", methods=["GET", "POST"])
+async def trades(request: Request, authorization: Annotated[str | None, Header()] = None):
+    if request.method == "POST":
+        require_bearer(authorization, "RR13_TRADE_TOKEN")
+        try:
+            record = clean_trade(await request.json())
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON") from exc
+        with connect() as db:
+            db.execute("INSERT INTO rr13_trades VALUES(?,?,?,?,?) ON CONFLICT(symbol,trade_id) DO UPDATE SET payload=excluded.payload,opened_at=excluded.opened_at,updated_utc=excluded.updated_utc",
+                       (record["symbol"], record["trade_id"], json.dumps(record, separators=(",", ":")), record["opened_at"], int(time.time())))
+        return JSONResponse({"ok": True, "trade_id": record["trade_id"]}, status_code=202)
+    if not has_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to view trade performance")
+    limit = min(200, max(1, int(request.query_params.get("limit", "100") or "100")))
+    try:
+        offset = max(0, int(request.query_params.get("cursor", "0") or "0"))
+    except ValueError:
+        offset = 0
+    with connect() as db:
+        rows = db.execute("SELECT payload FROM rr13_trades ORDER BY opened_at DESC,trade_id DESC LIMIT ? OFFSET ?", (limit + 1, offset)).fetchall()
+    has_more = len(rows) > limit
+    records = [json.loads(row["payload"]) for row in rows[:limit]]
+    return {"trades": records, "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}
+
+
+@app.api_route("/api/session", methods=["GET", "POST", "DELETE"])
+async def session(request: Request):
+    if request.method == "GET":
+        return {"authenticated": has_session(request)}
+    if request.method == "DELETE":
+        response = JSONResponse({"ok": True})
+        response.delete_cookie("rr13_session", path="/")
+        return response
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON") from exc
+    supplied = str(body.get("password", "")) if isinstance(body, dict) else ""
+    expected = env_token("DASHBOARD_PASSWORD")
+    if not hmac.compare_digest(supplied.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Password not accepted")
+    expiry = int(time.time()) + 12 * 60 * 60
+    response = JSONResponse({"authenticated": True})
+    response.set_cookie("rr13_session", f"{expiry}.{session_signature(expiry)}", max_age=12 * 60 * 60,
+                        httponly=True, secure=True, samesite="strict", path="/")
+    return response
+
+
+@app.post("/api/charts/attach")
+async def chart_attach(payload: ChartPing, authorization: Annotated[str | None, Header()] = None):
+    require_bearer(authorization, "RR13_CHART_TOKEN")
+    if not SYMBOL_RE.fullmatch(payload.symbol) or payload.base_tf not in TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="Invalid chart request")
+    now = int(time.time())
+    with connect() as db:
+        db.execute("INSERT INTO rr13_chart_requests(symbol,base_tf,first_seen,last_seen,detached) VALUES(?,?,?,?,0) "
+                   "ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,last_seen=excluded.last_seen,detached=0",
+                   (payload.symbol, payload.base_tf, now, now))
+    return {"ok": True, "symbol": payload.symbol, "base_tf": payload.base_tf}
+
+
+@app.post("/api/charts/detach")
+async def chart_detach(payload: ChartPing, authorization: Annotated[str | None, Header()] = None):
+    require_bearer(authorization, "RR13_CHART_TOKEN")
+    with connect() as db:
+        db.execute("UPDATE rr13_chart_requests SET detached=1,last_seen=? WHERE symbol=?", (int(time.time()), payload.symbol))
+    return {"ok": True}
+
+
+if SITE_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=SITE_DIR, html=True), name="site")
+
