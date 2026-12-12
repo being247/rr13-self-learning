@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 20591)
+Total output lines: 1755
+
 //+------------------------------------------------------------------+
 //| RR13_EA.mq5  v3.0                                                |
 //| Multi-strategy 1:3 RR EA: SMC, London Breakout, Trend Pullback,  |
@@ -10,7 +13,7 @@
 
 //=== Inputs (defaults - most can be changed live from Telegram) =====
 input group "General"
-input ENUM_TIMEFRAMES TF          = PERIOD_H1; // Signal timeframe (H1 or lower recommended)
+input ENUM_TIMEFRAMES TF          = PERIOD_M15; // RR13 SMC backtest and execution timeframe
 input ulong           MagicNumber = 130013;
 input bool            StartEnabled = false;    // Start trading as soon as EA loads?
 
@@ -19,7 +22,7 @@ input bool UseSMC            = true;   // Smart Money: BOS + order-block retest
 input bool UseLondonBreakout = false;  // Asian range breakout in London open
 input bool UseTrendPullback  = false;  // EMA200 trend + RSI pullback
 input bool UseEMACross       = false;  // Fast/slow EMA crossover
-input bool UseSMCLimit       = false;  // SMC: rest a limit order at the order block instead of market entry
+input bool UseSMCLimit       = true;   // SMC: rest a limit order at the order block instead of market entry
 
 input group "SMC settings"
 input int    SMC_SwingLen     = 3;     // Bars each side to confirm a swing high/low
@@ -64,12 +67,14 @@ input double          ScalpTargetPercent   = 20.0;       // Pause scalping once 
 input int             ScalpTargetPeriod    = 2;          // 0 = daily, 1 = weekly, 2 = monthly
 
 input group "AI gate (needs: python rr13_learn.py live ...)"
-input bool            UseAIGate           = false;      // Only take trades the learned model approves
+input bool            UseAIGate           = true;       // Require an approved, fresh Ubuntu SMC validation score
 input double          AIThresholdOverride = 0.0;        // 0 = use the threshold the model found
 input int             AIMaxAgeBars        = 3;          // Model output older than this many bars = gate closed
 input ENUM_TIMEFRAMES AIBaseTF            = PERIOD_M15; // Must match --base used in rr13_learn.py
-input string          ScoreAPIUrl         = "";        // Optional Vercel /api/scores endpoint (blank = local file)
+input string          ScoreAPIUrl         = "https://169-58-149-237.sslip.io/api/scores";
 input string          ScoreAPIToken       = "";        // Private score token; keep in local terminal settings
+input string          ChartAPIUrl          = "https://169-58-149-237.sslip.io/api/charts/attach";
+input string          ChartAPIToken        = "";        // RR13 chart registration token; keep private
 
 input group "Risk"
 input double RiskPercent   = 1.0;      // % of balance per trade (0.5 / 1 / 2 selectable in Telegram)
@@ -144,6 +149,9 @@ NewsItem   g_news[];
 OrderBlock g_ob;
 int        hS_Fast = INVALID_HANDLE, hS_Slow = INVALID_HANDLE, hS_ATR = INVALID_HANDLE, hS_Trend = INVALID_HANDLE;
 datetime   g_lastScalpBar = 0, g_lastScalpEntry = 0, g_scalpNotified = 0;
+datetime   g_lastChartPingLocal = 0;
+int        g_smcSwingLen = 3, g_smcLookback = 120, g_smcMaxAgeBars = 30;
+double     g_smcSLBufferATR = 0.2, g_smcMaxSLATR = 3.0;
 ENUM_TIMEFRAMES S_scalpTF;
 double     S_scalpTarget, S_scalpRisk;
 int        S_scalpPeriod;
@@ -172,14 +180,20 @@ void SaveD(const string k, double v) { if(!IsTester()) GlobalVariableSet(GVKey(k
 
 void LoadSettings()
 {
-   g_trading  = IsTester() ? true : LoadB("on", StartEnabled);
-   S_strat[0] = LoadB("smc", UseSMC);
-   S_strat[1] = LoadB("lb",  UseLondonBreakout);
-   S_strat[2] = LoadB("tpb", UseTrendPullback);
-   S_strat[3] = LoadB("ema", UseEMACross);
-   S_strat[4] = LoadB("scalp", UseScalper);
-   S_smcLimit = LoadB("smclim", UseSMCLimit);
-   S_aiGate   = LoadB("ai", UseAIGate);
+   g_trading  = IsTester() ? true : StartEnabled;
+   if(!IsTester()) SaveB("on", StartEnabled);
+   // RR13 chart-learning mode is SMC-only: ignore any old saved strategy toggles.
+   S_strat[0] = true;
+   S_strat[1] = false;
+   S_strat[2] = false;
+   S_strat[3] = false;
+   S_strat[4] = false;
+   SaveB("smc", true); SaveB("lb", false); SaveB("tpb", false);
+   SaveB("ema", false); SaveB("scalp", false);
+   S_smcLimit = true;
+   SaveB("smclim", true);
+   S_aiGate = true;
+   SaveB("ai", true);
    S_sess  = LoadB("sess",  UseSessionFilter);
    S_lon   = LoadB("lon",   TradeLondon);
    S_ny    = LoadB("ny",    TradeNewYork);
@@ -196,9 +210,75 @@ void LoadSettings()
 
 void SetTrading(bool on) { g_trading = on; SaveB("on", on); if(!on) CancelPending(); }
 
+//=== Chart registration: request history only while this EA is attached ===
+bool RegisterChart(const bool detach=false)
+{
+   if(IsTester()) return true;
+   if(ChartAPIUrl == "" || ChartAPIToken == "")
+   {
+      Print("Chart history sync is not registered: set ChartAPIUrl and ChartAPIToken.");
+      return false;
+   }
+   string url = ChartAPIUrl;
+   if(detach)
+   {
+      StringReplace(url, "/attach", "/detach");
+   }
+   string body = StringFormat("{\"symbol\":\"%s\",\"base_tf\":\"M15\"}", _Symbol);
+   char request[];
+   int bytes = StringToCharArray(body, request, 0, WHOLE_ARRAY, CP_UTF8);
+   if(bytes > 0) ArrayResize(request, bytes - 1);
+   char response[];
+   string responseHeaders;
+   string headers = "Authorization: Bearer " + ChartAPIToken + "\r\nContent-Type: application/json\r\n";
+   ResetLastError();
+   int status = WebRequest("POST", url, headers, 5000, request, response, responseHeaders);
+   if(status != 200)
+   {
+      if(!detach) Print("RR13 chart registration failed: HTTP ", status, ", MT5 error ", GetLastError());
+      return false;
+   }
+   return true;
+}
+
+bool RefreshSMCConfig()
+{
+   if(IsTester() || ScoreAPIUrl == "" || ScoreAPIToken == "") return false;
+   string symbol = _Symbol;
+   StringReplace(symbol, "/", "");
+   string url = ScoreAPIUrl + (StringFind(ScoreAPIUrl, "?") >= 0 ? "&" : "?")
+              + "symbol=" + symbol + "&base_tf=M15";
+   string headers = "Authorization: Bearer " + ScoreAPIToken + "\r\nAccept: application/json\r\n";
+   char request[], response[];
+   string responseHeaders;
+   ResetLastError();
+   int status = WebRequest("GET", url, headers, 5000, request, response, responseHeaders);
+   if(status != 200) return false;
+   string json = CharArrayToString(response, 0, -1, CP_UTF8);
+   if(JsonStr(json, "symbol") != symbol || JsonStr(json, "base_tf") != "M15") return false;
+   if(JsonStr(json, "smc_ready") != "true") return false;
+   int swing = (int)StringToInteger(JsonStr(json, "smc_swing_len"));
+   int lookback = (int)StringToInteger(JsonStr(json, "smc_lookback"));
+   int age = (int)StringToInteger(JsonStr(json, "smc_ob_max_age_bars"));
+   double buffer = StringToDouble(JsonStr(json, "smc_sl_buffer_atr"));
+   double maxSL = StringToDouble(JsonStr(json, "smc_max_sl_atr"));
+   if(swing < 1 || lookback < 20 || age < 1 || buffer < 0 || maxSL <= 0) return false;
+   g_smcSwingLen = swing;
+   g_smcLookback = lookback;
+   g_smcMaxAgeBars = age;
+   g_smcSLBufferATR = buffer;
+   g_smcMaxSLATR = maxSL;
+   return true;
+}
+
 //=== Init / deinit ==================================================
 int OnInit()
 {
+   if(TF != PERIOD_M15 || AIBaseTF != PERIOD_M15)
+   {
+      Print("RR13 chart-learning mode is fixed to M15. Set TF and AIBaseTF to PERIOD_M15.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
    if(FastEMA >= SlowEMA) { Print("FastEMA must be smaller than SlowEMA"); return INIT_PARAMETERS_INCORRECT; }
    if(RiskPercent <= 0 || RewardRatio <= 0) { Print("Risk and reward must be > 0"); return INIT_PARAMETERS_INCORRECT; }
 
@@ -215,11 +295,19 @@ int OnInit()
    trade.SetDeviationInPoints(20);
    g_ob.active = false;
    LoadSettings();
+   g_smcSwingLen = SMC_SwingLen;
+   g_smcLookback = SMC_Lookback;
+   g_smcMaxAgeBars = SMC_OBMaxAgeBars;
+   g_smcSLBufferATR = SMC_SLBufferATR;
+   g_smcMaxSLATR = SMC_MaxSLATR;
+   RefreshSMCConfig();
    if(!ScalpHandles()) return INIT_FAILED;
 
    if(!IsTester())
    {
       EventSetTimer(1);
+      RegisterChart(false);
+      g_lastChartPingLocal = TimeLocal();
       UpdateNews();
       if(UseDashboard) WriteDashboard();
       ShowMenu(TgChatID, 0, "main", "RR13 EA loaded.");
@@ -229,6 +317,7 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+   RegisterChart(true);
    EventKillTimer();
    IndicatorRelease(hFast);  IndicatorRelease(hSlow); IndicatorRelease(hATR);
    IndicatorRelease(hEMA200); IndicatorRelease(hRSI);
@@ -238,6 +327,12 @@ void OnDeinit(const int reason)
 void OnTimer()
 {
    g_timerTicks++;
+   if(!IsTester() && TimeLocal() - g_lastChartPingLocal >= 30)
+   {
+      RegisterChart(false);
+      g_lastChartPingLocal = TimeLocal();
+   }
+   if(!IsTester() && g_timerTicks % 30 == 0) RefreshSMCConfig();
    if(TgToken != "" && g_timerTicks % (long)MathMax(1, TgPollSeconds) == 0) PollTelegram();
    UpdateNews();
    RiskGuard();
@@ -490,8 +585,8 @@ void SMCUpdate()
 {
    MqlRates r[];
    ArraySetAsSeries(r, true);
-   int n = CopyRates(_Symbol, TF, 0, SMC_Lookback, r);
-   int L = SMC_SwingLen;
+   int n = CopyRates(_Symbol, TF, 0, g_smcLookback, r);
+   int L = g_smcSwingLen;
    if(n < L * 2 + 6) return;
 
    int sh = -1, sl = -1;
@@ -531,10 +626,10 @@ void PlaceSMCLimit(double atr)
 
    bool   isBuy = (g_ob.dir == 1);
    double entry = isBuy ? g_ob.hi : g_ob.lo;
-   double buf   = atr * SMC_SLBufferATR;
+   double buf   = atr * g_smcSLBufferATR;
    double sl    = isBuy ? g_ob.lo - buf : g_ob.hi + buf;
    double slDist = MathAbs(entry - sl);
-   if(slDist <= 0 || slDist > SMC_MaxSLATR * atr) return;
+   if(slDist <= 0 || slDist > g_smcMaxSLATR * atr) return;
 
    double minStops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
@@ -545,14 +640,14 @@ void PlaceSMCLimit(double atr)
    entry = NormalizeDouble(entry, _Digits);
    sl    = NormalizeDouble(sl, _Digits);
    double tp = NormalizeDouble(isBuy ? entry + slDist * RewardRatio : entry - slDist * RewardRatio, _Digits);
-   datetime exp = (datetime)(TimeCurrent() + (long)SMC_OBMaxAgeBars * PeriodSeconds(TF));
+   datetime exp = (datetime)(TimeCurrent() + (long)g_smcMaxAgeBars * PeriodSeconds(TF));
 
    bool ok = isBuy ? trade.BuyLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_SPECIFIED, exp, "RR13 smc")
                    : trade.SellLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_SPECIFIED, exp, "RR13 smc");
    if(!ok) { Print("SMC limit order failed: ", trade.ResultRetcodeDescription()); return; }
    TgSend(TgChatID, StringFormat("SMC LIMIT %s %s %.2f lots @ %s\nSL %s | TP %s | expires in %d bars",
                     isBuy ? "BUY" : "SELL", _Symbol, lots, DoubleToString(entry, _Digits),
-                    DoubleToString(sl, _Digits), DoubleToString(tp, _Digits), SMC_OBMaxAgeBars), "");
+                    DoubleToString(sl, _Digits), DoubleToString(tp, _Digits), g_smcMaxAgeBars), "");
 }
 
 int SignalSMC(double atr, double &slDist)
@@ -568,9 +663,9 @@ int SignalSMC(double atr, double &slDist)
       return 0;
    }
    if(r[0].time == g_ob.born) return 0;                                   // wait for a retest
-   if(Bars(_Symbol, TF, g_ob.born, r[0].time) - 1 > SMC_OBMaxAgeBars) { g_ob.active = false; return 0; }
+   if(Bars(_Symbol, TF, g_ob.born, r[0].time) - 1 > g_smcMaxAgeBars) { g_ob.active = false; return 0; }
 
-   double buf = atr * SMC_SLBufferATR;
+   double buf = atr * g_smcSLBufferATR;
    if(g_ob.dir == 1)
    {
       if(r[0].close < g_ob.lo) { g_ob.active = false; return 0; }          // order block broken
@@ -578,7 +673,7 @@ int SignalSMC(double atr, double &slDist)
       {
          g_ob.active = false;
          slDist = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - (g_ob.lo - buf);
-         return (slDist > 0 && slDist <= SMC_MaxSLATR * atr) ? 1 : 0;
+         return (slDist > 0 && slDist <= g_smcMaxSLATR * atr) ? 1 : 0;
       }
    }
    else
@@ -588,7 +683,7 @@ int SignalSMC(double atr, double &slDist)
       {
          g_ob.active = false;
          slDist = (g_ob.hi + buf) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
-         return (slDist > 0 && slDist <= SMC_MaxSLATR * atr) ? -1 : 0;
+         return (slDist > 0 && slDist <= g_smcMaxSLATR * atr) ? -1 : 0;
       }
    }
    return 0;
@@ -875,62 +970,7 @@ double ScalpProgress(double &plMoney)
    return base > 0 ? 100.0 * plMoney / base : 0;
 }
 
-string ScalpBlockReason()
-{
-   if(!g_trading)   return "Stopped";
-   if(!S_strat[4])  return "Scalper off";
-   if(g_lockDay == DayStart()) return "Daily loss limit reached";
-   double plm;
-   if(S_scalpTarget > 0 && ScalpProgress(plm) >= S_scalpTarget)
-      return StringFormat("%.0f%% %s target reached", S_scalpTarget, PeriodName(S_scalpPeriod));
-   double pl; int n, ns;
-   GetTodayStats(pl, n, ns);
-   if(ScalpMaxTradesDay > 0 && ns >= ScalpMaxTradesDay) return "Max scalps for today reached";
-   if(!InSession()) return "Outside trading session";
-   string ev;
-   if(NewsBlocked(ev)) return "High-impact news: " + ev;
-   return "";
-}
-
-void CheckScalpTarget()
-{
-   if(!S_strat[4] || S_scalpTarget <= 0) return;
-   datetime ps = ScalpPeriodStart();
-   if(g_scalpNotified == ps) return;
-   double plm;
-   double pct = ScalpProgress(plm);
-   if(pct < S_scalpTarget) return;
-   g_scalpNotified = ps;
-   ShowMenu(TgChatID, 0, "scalp", StringFormat("SCALP TARGET HIT: +%.2f%% (%.2f %s). No new scalps until the %s period resets.",
-                                               pct, plm, AccountInfoString(ACCOUNT_CURRENCY), PeriodName(S_scalpPeriod)));
-}
-
-void ScalpTick()
-{
-   if(!S_strat[4]) return;
-   datetime bar = iTime(_Symbol, S_scalpTF, 0);
-   if(bar == 0 || bar == g_lastScalpBar) return;
-
-   double f[], s[], a[], t[];
-   ArraySetAsSeries(f, true); ArraySetAsSeries(s, true); ArraySetAsSeries(a, true); ArraySetAsSeries(t, true);
-   if(CopyBuffer(hS_Fast, 0, 1, 2, f) < 2 || CopyBuffer(hS_Slow, 0, 1, 2, s) < 2 ||
-      CopyBuffer(hS_ATR, 0, 1, 1, a) < 1 || CopyBuffer(hS_Trend, 0, 1, 4, t) < 4)
-      return;
-   MqlRates r[];
-   ArraySetAsSeries(r, true);
-   int nb = CopyRates(_Symbol, S_scalpTF, 1, (int)MathMax(ScalpSwingBars, 2), r);
-   if(nb < 2) return;
-   g_lastScalpBar = bar;
-
-   // Trend: price on the right side of the trend EMA, EMA sloping that way, fast EMA above/below slow
-   double tClose = iClose(_Symbol, ScalpTrendTF, 1);
-   bool up   = tClose > t[0] && t[0] > t[3] && f[0] > s[0];
-   bool down = tClose < t[0] && t[0] < t[3] && f[0] < s[0];
-
-   // Entry: pullback into the slow EMA, then a candle closing back past the fast EMA with the trend
-   int sig = 0;
-   if(up   && (r[0].low  <= s[0] || r[1].low  <= s[1]) && r[0].close > f[0] && r[0].close > r[0].open) sig = 1;
-   if(down && (r[0].high >= s[0] || r[1].high >= s[1]) && r[0].close < f[0] && r[0].close < r[0].open) sig = -1;
+string Sca…591 tokens truncated… f[0] && r[0].close < r[0].open) sig = -1;
    if(sig == 0) return;
 
    string why = ScalpBlockReason();
@@ -1602,10 +1642,10 @@ void HandleCommand(long chatId, long msgId, const string cmd)
       string k = StringSubstr(cmd, 2);
       menu = "main";
       for(int i = 0; i < NSTRAT; i++)
-         if(k == g_code[i]) { S_strat[i] = !S_strat[i]; SaveB(g_code[i], S_strat[i]); menu = "strat"; }
+         if(i == 0 && k == g_code[i]) { S_strat[i] = true; SaveB(g_code[i], true); menu = "strat"; }
       if(k == "scalp") menu = "scalp";
-      if(k == "ai") { S_aiGate = !S_aiGate; SaveB("ai", S_aiGate); menu = "strat"; }
-      if(k == "smclim") { S_smcLimit = !S_smcLimit; SaveB("smclim", S_smcLimit); if(!S_smcLimit) CancelPending(); menu = "strat"; }
+      if(k == "ai") { S_aiGate = true; SaveB("ai", true); menu = "strat"; }
+      if(k == "smclim") { S_smcLimit = true; SaveB("smclim", true); menu = "strat"; }
       if(k == "sess")  { S_sess  = !S_sess;  SaveB("sess",  S_sess);  menu = "filt"; }
       if(k == "lon")   { S_lon   = !S_lon;   SaveB("lon",   S_lon);   menu = "filt"; }
       if(k == "ny")    { S_ny    = !S_ny;    SaveB("ny",    S_ny);    menu = "filt"; }
