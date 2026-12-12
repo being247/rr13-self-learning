@@ -585,7 +585,7 @@ def main():
     p.add_argument("--pair-selection", default="rr13_pair_selection.json", help="file used to save/read the all-pairs selection")
     p.add_argument("--model", default="rr13_model.joblib")
     p.add_argument("--out-dir", default="", help="live: MQL5/Files folder (auto-detected from MT5)")
-    p.add_argument("--score-api-url", default=os.environ.get("RR13_SCORE_API_URL", ""), help="live: publish latest scores to the Vercel API")
+    p.add_argument("--score-api-url", default=os.environ.get("RR13_SCORE_API_URL", ""), help="live: publish latest scores to the configured API")
     p.add_argument("--score-api-token", default=os.environ.get("RR13_SCORE_TOKEN", ""), help="live: bearer token for the score API")
     p.add_argument("--every", type=int, default=30, help="live: seconds between updates")
     args = p.parse_args()
