@@ -1,0 +1,6 @@
+MetaTrader5>=5.0.0; platform_system == "Windows"
+numpy>=1.26
+pandas>=2.0
+scikit-learn>=1.4
+joblib>=1.3
+
