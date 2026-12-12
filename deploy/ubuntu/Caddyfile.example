@@ -1,9 +1,10 @@
-# Replace the site address with the Ubuntu VPS IP or a hostname.
-# With a raw IP, keep `tls internal` and configure the Windows bridge with
-# the exported Caddy root certificate using --feed-ca.
+# Replace feed.example.com with a public DNS name pointing to this Ubuntu VPS.
+# Caddy provisions a publicly trusted certificate for that name.
 feed.example.com {
-    tls internal
     encode zstd gzip
     reverse_proxy 127.0.0.1:8787
 }
+
+# For a raw IP instead, add `tls internal` inside the site block and configure
+# the Windows bridge with the exported Caddy root certificate via --feed-ca.
 
