@@ -133,7 +133,7 @@ def build_dataset(frames, base, gmt_offset):
     hour = (X.time.dt.hour - gmt_offset) % 24
     X["hr_sin"] = np.sin(2 * np.pi * hour / 24)
     X["hr_cos"] = np.cos(2 * np.pi * hour / 24)
-    X["dow"] = X.time.dt.dayofweek
+    X["dow"] = X.time.dt.day_of_week
     return X.reset_index(drop=True)
 
 
