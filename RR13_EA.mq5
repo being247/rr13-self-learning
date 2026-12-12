@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 20591)
-Total output lines: 1755
+Warning: truncated output (original token count: 20619)
+Total output lines: 1758
 
 //+------------------------------------------------------------------+
 //| RR13_EA.mq5  v3.0                                                |
@@ -159,6 +159,9 @@ int        S_scalpPeriod;
 // Live settings (changed from Telegram, saved across restarts)
 bool   g_trading, S_aiGate, S_smcLimit, S_strat[NSTRAT], S_sess, S_lon, S_ny, S_news, S_be, S_trail;
 double S_risk;
+
+// Explicit declaration keeps MetaEditor aware of this helper at every call site.
+string ScalpBlockReason();
 
 //=== Settings persistence ===========================================
 bool IsTester() { return (bool)MQLInfoInteger(MQL_TESTER); }
@@ -966,11 +969,7 @@ double ScalpProgress(double &plMoney)
       allPL += pl;
       if(isScalp) plMoney += pl;
    }
-   double base = AccountInfoDouble(ACCOUNT_BALANCE) - allPL;
-   return base > 0 ? 100.0 * plMoney / base : 0;
-}
-
-string Sca…591 tokens truncated… f[0] && r[0].close < r[0].open) sig = -1;
+   double bas…619 tokens truncated… f[0] && r[0].close < r[0].open) sig = -1;
    if(sig == 0) return;
 
    string why = ScalpBlockReason();
