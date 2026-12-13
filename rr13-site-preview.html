@@ -35,7 +35,7 @@
   <main>
     <section class="hero"><div class="shell hero-grid">
       <div><div class="eyebrow">Multi-asset · all-timeframe research · SMC execution</div><h1>Research the chart.<br><em>Trade with a plan.</em></h1>
-        <p class="hero-copy">RR13 studies selected MT5 symbols across all 21 supported periods using Smart Money Concepts. Ubuntu handles history and research; each EA instance trades its attached chart period through the Windows MT5 terminal.</p>
+        <p class="hero-copy">RR13 studies selected MT5 symbols across supported periods using Smart Money Concepts. Your EA scans its configured symbols and sends eligible trades through your connected MT5 terminal.</p>
         <div class="actions"><a class="button primary" href="/manual.html">Explore the user manual</a><a class="button" href="/performance.html">Open performance</a></div>
         <p class="hero-note"><strong>Flexible historical coverage.</strong> Each symbol and timeframe uses the valid history available from its configured source. Missing candles are not invented.</p>
       </div>
@@ -59,10 +59,10 @@
     <section class="section" id="method"><div class="shell">
       <div class="section-head"><div><div class="label">How the data moves</div><h2>From your chart to a reviewed setup.</h2></div><p>History collection is tied to the charts where you attach RR13. The learner works with the data MT5 can provide and reports when the sample is too thin for a reliable approval.</p></div>
       <div class="flow">
-        <article class="flow-card"><span class="flow-n">01</span><h3>Select a chart</h3><p>Attach the EA to the symbol in MT5. Ubuntu learns that symbol while the EA keeps sending a heartbeat.</p><small>Windows · MT5 chart</small></article>
-        <article class="flow-card"><span class="flow-n">02</span><h3>Sync available bars</h3><p>The bridge sends broker candles for eligible periods. History length depends on MT5’s chart limit and broker history.</p><small>Windows → Ubuntu</small></article>
-        <article class="flow-card"><span class="flow-n">03</span><h3>Analyze and compare</h3><p>The worker evaluates available symbol/timeframe history; independent provider prices remain separate and mismatches are quarantined.</p><small>Ubuntu · source-aware database</small></article>
-        <article class="flow-card"><span class="flow-n">04</span><h3>Gate or stand aside</h3><p>The EA reads the current validation status. If it fails, that direction remains blocked from live entry.</p><small>Ubuntu → Windows</small></article>
+        <article class="flow-card"><span class="flow-n">01</span><h3>Select symbols</h3><p>Configure the markets to scan and connect the EA to your MT5 terminal.</p><small>MetaTrader 5</small></article>
+        <article class="flow-card"><span class="flow-n">02</span><h3>Sync available bars</h3><p>The bridge sends broker candles for eligible periods. History length depends on MT5’s chart limit and broker history.</p><small>Broker history</small></article>
+        <article class="flow-card"><span class="flow-n">03</span><h3>Analyze and compare</h3><p>The research engine evaluates available symbol/timeframe history; independent provider prices remain separate and mismatches are quarantined.</p><small>Historical analysis</small></article>
+        <article class="flow-card"><span class="flow-n">04</span><h3>Gate or stand aside</h3><p>The EA reads the current validation status. If it fails, that direction remains blocked from live entry.</p><small>Trade validation</small></article>
       </div>
     </div></section>
 
@@ -72,7 +72,7 @@
         <article class="strategy-main"><div class="eyebrow">Smart Money Concepts</div><h3>Break of structure → order block → limit retest</h3><p>RR13 looks for a close beyond a confirmed swing, locates an opposing candle around the impulse origin, then stages a pending order at the block edge. The setup expires or is cancelled when its structure is invalidated.</p>
           <div class="steps"><div class="step"><strong>01 · Confirm</strong><span>Use closed chart-period candles to confirm structure.</span></div><div class="step"><strong>02 · Locate</strong><span>Mark a qualifying opposing candle as the order block.</span></div><div class="step"><strong>03 · Place</strong><span>Calculate volume and submit a limit with stop and target.</span></div></div>
         </article>
-        <aside class="strategy-side"><h3>Trade controls</h3><div class="rule"><span>Stop placement</span><strong>Past the block + ATR buffer</strong></div><div class="rule"><span>Wide setup</span><strong>Skipped above configured limit</strong></div><div class="rule"><span>Default target</span><strong>3R before costs</strong></div><div class="rule"><span>Order manager</span><strong>MT5 EA on Windows</strong></div><div class="rule"><span>Start state</span><strong>Off until enabled</strong></div></aside>
+        <aside class="strategy-side"><h3>Trade controls</h3><div class="rule"><span>Stop placement</span><strong>Past the block + ATR buffer</strong></div><div class="rule"><span>Wide setup</span><strong>Skipped above configured limit</strong></div><div class="rule"><span>Default target</span><strong>3R before costs</strong></div><div class="rule"><span>Order manager</span><strong>MT5 Expert Advisor</strong></div><div class="rule"><span>Start state</span><strong>Off until enabled</strong></div></aside>
       </div>
     </div></section>
 
@@ -90,23 +90,23 @@
     </div></section>
 
     <section class="section"><div class="shell">
-      <div class="section-head"><div><div class="label">Two VPS, one pipeline</div><h2>Each machine has a clear job.</h2></div><p>The bridge connects MT5 data to the Ubuntu research service over authenticated HTTPS. Broker bars, outside-provider references, and their discrepancies are kept separate.</p></div>
-      <div class="architecture"><article class="host"><span class="host-tag">Windows VPS</span><h3>MT5 + RR13 EA + bridge</h3><p>Broker connection, attached-chart registration, supported-period bar export, SMC order placement and position management.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Ubuntu VPS</span><h3>Feed + learner + website</h3><p>Authenticated APIs, persistent market history, SMC walk-forward analysis, quality review and website hosting.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Your browser</span><h3>Manual + performance</h3><p>Read the operating guide and inspect records served from the Ubuntu website.</p></article></div>
+      <div class="section-head"><div><div class="label">One connected workflow</div><h2>Built around your trading process.</h2></div><p>The bridge connects MT5 history to RR13 research over authenticated HTTPS. Broker bars, outside-provider references, and their discrepancies are kept separate.</p></div>
+      <div class="architecture"><article class="host"><span class="host-tag">MetaTrader 5</span><h3>RR13 EA + bridge</h3><p>Broker connection, symbol registration, supported-period bar export, SMC order placement and position management.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">RR13 research</span><h3>History + validation</h3><p>Authenticated data sync, persistent market history, SMC walk-forward analysis and quality review.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Your browser</span><h3>Manual + performance</h3><p>Read the operating guide and inspect your private trade records.</p></article></div>
     </div></section>
 
     <section class="section"><div class="shell">
       <div class="section-head"><div><div class="label">Common questions</div><h2>Know what the current version does.</h2></div></div>
       <div class="faq">
-        <details><summary>Does it analyze every pair?</summary><p>No. Ubuntu follows only symbols with an active RR13 EA chart registration.</p></details>
+        <details><summary>Does it analyze every pair?</summary><p>No. RR13 follows only symbols with an active EA registration.</p></details>
         <details><summary>Does it require five years?</summary><p>No fixed five-year cutoff is used. Each symbol and timeframe is analyzed when its configured minimum sample and available history permit it.</p></details>
-        <details><summary>Does Python place trades?</summary><p>No. Python analyzes bars and publishes approved settings. The EA on Windows sends broker orders.</p></details>
+        <details><summary>Does Python place trades?</summary><p>No. Python analyzes bars and publishes approved settings. The EA in MetaTrader 5 sends broker orders.</p></details>
         <details><summary>What if the test misses the threshold?</summary><p>It can still show descriptive statistics, but the failing direction stays gated from live entries.</p></details>
-        <details><summary>Does Strategy Tester use live approval?</summary><p>No. The EA bypasses the remote Ubuntu gate in Strategy Tester. Tester output does not mean the live direction passed validation.</p></details>
+        <details><summary>Does Strategy Tester use live approval?</summary><p>No. The EA bypasses the remote RR13 validation gate in Strategy Tester. Tester output does not mean the live direction passed validation.</p></details>
       </div>
     </div></section>
 
     <section class="section" style="padding-top:0"><div class="shell"><div class="final-cta"><div><h2>Review the complete operating flow.</h2><p>The manual covers chart setup, history sync, validation, limit orders, risk controls and troubleshooting.</p></div><a class="button" href="/manual.html">Open the SMC user manual&nbsp; ↗</a></div></div></section>
   </main>
-  <footer><div class="shell footer-in"><span>RR13 · Multi-Asset SMC Intelligence · Ubuntu-hosted</span><nav class="footer-links" aria-label="Footer navigation"><a href="/manual.html">User manual</a><a href="/performance.html">Performance</a></nav></div></footer>
+  <footer><div class="shell footer-in"><span>RR13 — Autonomous Market Intelligence</span><nav class="footer-links" aria-label="Footer navigation"><a href="/manual.html">User manual</a><a href="/performance.html">Performance</a></nav></div></footer>
 </body>
 </html>
