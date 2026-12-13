@@ -10,6 +10,8 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from rr13_db import connect, ensure_schema
+from rr13_market_intelligence import TIMEFRAME_MINUTES
 
 DB = os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db")
 SITE = os.environ.get("RR13_SITE_API", "https://169-58-149-237.sslip.io")
@@ -17,29 +19,46 @@ PYTHON = sys.executable
 TRAIN_SCRIPT = Path(__file__).with_name("rr13_smc_backtest.py")
 RETRAIN_SECONDS = int(os.environ.get("RR13_RETRAIN_SECONDS", "21600"))
 POLL_SECONDS = int(os.environ.get("RR13_CHART_POLL_SECONDS", "30"))
-MIN_M15_BARS = max(300, int(os.environ.get("RR13_MIN_M15_BARS", "1000")))
+TIMEFRAMES = tuple(TIMEFRAME_MINUTES)
+
+
+def minimum_bars(timeframe):
+    configured = os.environ.get("RR13_MIN_BARS_" + timeframe)
+    if configured:
+        return max(20, int(configured))
+    minutes = TIMEFRAME_MINUTES[timeframe]
+    if timeframe == "MN1":
+        return 24
+    if timeframe == "W1":
+        return 80
+    if timeframe == "D1":
+        return 250
+    if minutes is not None and minutes <= 30:
+        return 1000
+    return 400
 
 
 def active_charts():
     now = int(time.time())
-    with sqlite3.connect(DB, timeout=30) as db:
+    with connect(DB) as db:
+        ensure_schema(db)
         try:
-            rows = db.execute("SELECT symbol,base_tf FROM rr13_chart_requests WHERE detached=0 AND last_seen>=?", (now - 180,)).fetchall()
+            rows = db.execute("SELECT DISTINCT symbol FROM rr13_chart_registrations WHERE detached=0 AND last_seen>=?", (now - 180,)).fetchall()
         except sqlite3.OperationalError:
             return []
-    return sorted({(str(s), str(tf)) for s, tf in rows if s and tf == "M15"})
+    return sorted({str(row[0]) for row in rows if row[0]})
 
 
-def bars_status(symbol):
-    with sqlite3.connect(DB, timeout=30) as db:
-        row = db.execute("SELECT MIN(time),MAX(time),COUNT(*) FROM bars WHERE symbol=? AND timeframe='M15'", (symbol,)).fetchone()
+def bars_status(symbol, timeframe):
+    with connect(DB) as db:
+        row = db.execute("SELECT MIN(time),MAX(time),COUNT(*) FROM bars WHERE symbol=? AND timeframe=?", (symbol, timeframe)).fetchone()
     return row if row and row[0] is not None else None
 
 
-def saved_result(symbol):
-    with sqlite3.connect(DB, timeout=30) as db:
+def saved_result(symbol, timeframe):
+    with connect(DB) as db:
         try:
-            row = db.execute("SELECT metrics,trained_utc FROM rr13_smc_results WHERE symbol=?", (symbol,)).fetchone()
+            row = db.execute("SELECT metrics,trained_utc FROM rr13_smc_results_v2 WHERE symbol=? AND timeframe=?", (symbol, timeframe)).fetchone()
         except sqlite3.OperationalError:
             return None
     if not row:
@@ -60,7 +79,7 @@ def publish_cached(symbol, metrics, current_bar):
     ready_short = bool(metrics.get("ready_short", False))
     oos = metrics.get("oos", {})
     payload = {
-        "version": "RR13AI1", "symbol": symbol, "base_tf": "M15",
+        "version": "RR13AI1", "symbol": symbol, "base_tf": metrics.get("base_tf", "M15"),
         "generated_utc": str(int(time.time())), "bar_utc": str(int(current_bar)),
         "p_long": 1 if ready_long else 0, "p_short": 1 if ready_short else 0,
         "thr_long": 0.6 if ready_long else 0, "thr_short": 0.6 if ready_short else 0,
@@ -82,31 +101,33 @@ def publish_cached(symbol, metrics, current_bar):
 
 
 def main():
-    print(f"RR13 chart learner started; M15 only, flexible history, minimum warm-up {MIN_M15_BARS} bars.", flush=True)
+    print(f"RR13 chart learner started; {len(TIMEFRAMES)} timeframes enabled.", flush=True)
     while True:
         try:
             charts = active_charts()
             now = int(time.time())
-            for symbol, _tf in charts:
-                status = bars_status(symbol)
-                if not status:
-                    continue
-                first, latest, count = int(status[0]), int(status[1]), int(status[2])
-                years = (latest - first) / (365.25 * 86400)
-                result = saved_result(symbol)
-                needs_train = result is None or latest - int(result[0].get("latest_bar", 0)) >= 96 * 15 * 60
-                if count >= MIN_M15_BARS and (needs_train or now - result[1] >= RETRAIN_SECONDS):
-                    print(f"Training SMC for attached chart {symbol}: {count} available M15 bars, {years:.2f} years.", flush=True)
-                    proc = subprocess.run([PYTHON, str(TRAIN_SCRIPT), "--symbol", symbol, "--db-path", DB,
-                                           "--min-bars", str(MIN_M15_BARS), "--win-target", "60"],
-                                          cwd=str(TRAIN_SCRIPT.parent), check=False)
-                    if proc.returncode:
-                        print(f"SMC analysis for {symbol} returned code {proc.returncode}; will retry on the next cycle.", flush=True)
-                    result = saved_result(symbol)
-                elif count < MIN_M15_BARS:
-                    print(f"Waiting on {symbol} minimum M15 warm-up ({count}/{MIN_M15_BARS} bars; {years:.2f} years available).", flush=True)
-                if result:
-                    publish_cached(symbol, result[0], latest)
+            for symbol in charts:
+                for timeframe in TIMEFRAMES:
+                    status = bars_status(symbol, timeframe)
+                    if not status:
+                        continue
+                    first, latest, count = int(status[0]), int(status[1]), int(status[2])
+                    years = (latest - first) / (365.25 * 86400)
+                    min_bars = minimum_bars(timeframe)
+                    if count < min_bars:
+                        continue
+                    result = saved_result(symbol, timeframe)
+                    stale = result is None or now - result[1] >= RETRAIN_SECONDS
+                    if stale:
+                        print(f"Training SMC for {symbol} {timeframe}: {count} available bars, {years:.2f} years.", flush=True)
+                        proc = subprocess.run([PYTHON, str(TRAIN_SCRIPT), "--symbol", symbol, "--timeframe", timeframe,
+                                               "--db-path", DB, "--win-target", "60"],
+                                              cwd=str(TRAIN_SCRIPT.parent), check=False)
+                        if proc.returncode:
+                            print(f"SMC analysis for {symbol} {timeframe} returned code {proc.returncode}; will retry on the next cycle.", flush=True)
+                        result = saved_result(symbol, timeframe)
+                    if result:
+                        publish_cached(symbol, result[0], latest)
         except Exception as exc:
             print(f"Chart learner cycle error: {type(exc).__name__}: {exc}", flush=True)
         time.sleep(max(10, POLL_SECONDS))

@@ -1,68 +1,75 @@
-# RR13 user manual: fixed-M15 SMC mode
+# RR13 Multi-Asset SMC User Manual
 
-RR13 is a two-VPS system. The Windows VPS runs MetaTrader 5 (MT5), the Expert Advisor (EA), and a Python bridge. The Ubuntu VPS stores candle history, performs the historical SMC backtest, serves the website, and returns approved settings. **The EA is the only part that places or manages broker orders.**
+## What RR13 is designed to do
 
-This deployment is fixed to **M15** and the **Smart Money Concepts (SMC) break-of-structure plus order-block retest strategy**, using limit orders. It learns only symbols with the RR13 EA attached to their MT5 chart. It does not scan every broker pair.
+RR13 is being expanded into a multi-asset, all-timeframe Smart Money Concepts research and execution system. The target assets start with BTCUSD, ETHUSD, USOIL, XAUUSD, and EURUSD, with room for three more. The 21 MT5 chart periods are eligible for analysis. Each chart registration selects its symbol; the Python worker can assess the available synchronized history for that symbol across the configured periods.
 
-## How one setup becomes an order
+The EA evaluates and executes on the timeframe of the chart it is attached to. To run EA execution on several periods for a symbol, attach it to one chart per desired period; each period receives its own magic number and signal file. The Python learner assesses all eligible periods independently once sufficient data is stored.
 
-1. **Chart registration:** When the EA loads on a symbol, it registers that symbol with Ubuntu and refreshes the registration periodically. Detaching the EA marks it inactive.
-2. **History sync:** The Windows bridge polls Ubuntu for active symbols. By default it requests up to five years of M15 candles, then sends new bars. Set `--history-years` to change the request. MT5 and the broker determine how many bars are available; Ubuntu stores received bars in `/opt/rr13/data/rr13_market.db`.
-3. **Historical SMC analysis:** After at least 1,000 M15 bars are available, Ubuntu finds confirmed swing highs/lows and break-of-structure events across the available history. For each event it identifies a nearby opposing candle as the order block.
-4. **Parameter selection:** Ubuntu compares a bounded set of SMC parameters using chronological training folds. It chooses one configuration based only on the training portion, then evaluates it on a later holdout segment.
-5. **Readiness gate:** A training configuration must have enough trades across three chronological folds and positive mean R in each fold. A direction is approved only when the later holdout has at least 30 trades for that direction, win rate strictly greater than 60%, and positive mean R. If there is no qualifying training configuration, the default setup’s holdout is reported descriptively and both directions stay blocked. These thresholds are validation rules, not promises of future returns.
-6. **Live setup:** On each new M15 bar, the EA waits for a valid structure break. It stages a buy-limit or sell-limit order at the order-block edge. A newer valid setup may replace an older pending setup. The order expires after the configured number of M15 bars or is cancelled if price closes through the stop level.
-7. **Risk and exit:** The stop sits beyond the order block by the configured ATR buffer. Setups whose stop is too wide are skipped. The take-profit uses the configured reward multiple (default 3R). The EA applies its account risk, daily-loss, spread, session, and position controls before sending an order.
+The Ubuntu host receives research data and serves the website. The Windows host runs the logged-in MetaTrader 5 terminal, RR13 EA, and Python bridge. Broker orders must continue to pass through the existing MT5 terminal. The EA source compiled successfully on the development PC; that does not verify an Ubuntu connection, a broker fill, or profitable results.
 
-“R” is the initial amount at risk on a trade. For example, a 3R take-profit aims at three times the entry-to-stop distance before costs. A limit order may never fill; this is expected and is not counted as a trade in the backtest.
+## Data sources and their roles
 
-## Historical test and limitations
+### Exness MT5 broker feed
 
-The backtest uses all available M15 OHLC candles and the recorded spread where available; it does not require a fixed number of years. If a bar reaches both stop and target, the simulation counts the stop first. A pending order that fills and touches an exit within the same bar is treated conservatively. It divides available history chronologically: early folds select parameters and the later portion evaluates the selected configuration.
+The bridge requests broker OHLC for selected chart symbols and supported periods. MT5 history availability determines the actual returned range. The API stores broker candles as execution-reference history and keeps revisions in a version table. It stores the MT5 contract specification separately by broker symbol.
 
-If no configuration qualifies in the training folds, the report still shows a descriptive holdout for the default SMC settings. That fallback is not selected or approved for trading; the live gate stays closed. The model cannot guarantee a 60% live win rate. Broker history, commission, slippage, execution, gaps, and available spread data can differ from the simulation. Repeated retraining also means a holdout is not permanently untouched. Review the trade count, expectancy, spread assumptions, and demo results before enabling live trading. Never raise risk to compensate for a failed validation gate.
+### Dukascopy reference history
 
-## Install and connect the Windows side
+The importer is designed to request at least two calendar years, where available, and retain source instrument, side, version, and quality metadata. External candles and raw bid/ask ticks use separate database tables from Exness bars. Tick history can be large. Any mismatching or missing overlapping candle is marked for quarantine; the software does not silently synchronize it into the broker series.
 
-1. Keep MT5 logged in to the intended broker account. In **Tools → Options → Charts**, set **Max bars in chart** as high as the history you want MT5 to expose (200,000 supports roughly five years of M15), restart MT5, and wait for the broker to load history. The learner uses available data after its 1,000-bar warm-up.
-2. Copy the updated `RR13_EA.mq5` into the terminal's `MQL5\Experts` folder and compile it in MetaEditor. The EA should use `TF=PERIOD_M15` and `AIBaseTF=PERIOD_M15`. Keep `StartEnabled=false` until the connection and demo behavior are checked.
-3. In MT5, open **Tools → Options → Expert Advisors** and allow WebRequest for `https://169-58-149-237.sslip.io`.
-4. Set the EA inputs `ChartAPIUrl`, `ChartAPIToken`, `ScoreAPIUrl`, and `ScoreAPIToken`. Ubuntu token names are `RR13_CHART_TOKEN` and `RR13_SCORE_TOKEN` in `/etc/rr13/rr13.env`. Do not paste token values into chat or source control.
-5. Attach the EA to each M15 chart symbol you want analyzed. An attached EA chart is the symbol selection mechanism; no other pair is included.
-6. From Windows PowerShell in the folder containing `rr13_mt5_bridge.py`, set the Ubuntu feed URL and feed token, then start:
+BTCUSD and ETHUSD have limited Dukascopy candle coverage at shorter periods; only observed ticks can support derived minute candles where available. Empty minutes remain absent. Dukascopy LIGHT.CMD/USD crude is not assumed to match Exness USOIL. These provider series must stay reference-only or quarantined until instrument equivalence and sessions are reviewed.
 
-```powershell
-$env:RR13_FEED_URL = 'https://169-58-149-237.sslip.io/api/bars'
-$env:RR13_FEED_TOKEN = '<RR13_FEED_TOKEN from Ubuntu>'
-$env:RR13_TRADES_URL = 'https://169-58-149-237.sslip.io/api/trades'
-$env:RR13_TRADE_TOKEN = '<RR13_TRADE_TOKEN from Ubuntu>'
-py -3.12 .\rr13_mt5_bridge.py --follow-charts
-```
+## How the SMC research path works
 
-Keep the terminal and bridge running. The bridge needs the same logged-in MT5 terminal as the EA. For live trade logging, keep the trade URL and token set too.
+1. **Register a chart.** The EA periodically reports the attached chart symbol and period. The bridge uses active chart registration to determine which symbols to sync.
+2. **Collect broker bars.** The bridge requests available MT5 rates, converts timestamps to epoch UTC, and submits separate timeframe batches. It also reports contract size, tick size/value, and volume limits.
+3. **Validate history.** The Python intelligence module checks malformed OHLC, non-finite values, duplicate times, and observed gaps. It never repairs missing candles by filling them.
+4. **Identify structures.** Confirmed swings, BOS/CHoCH/MSS, liquidity pools/sweeps, inducement candidates, order blocks, breaker/mitigation blocks, FVGs and their mitigation, displacement, premium/discount, prior day/week levels, and UTC session boundaries are represented as timestamped events. A pivot is dated at the bar where confirmation becomes knowable, avoiding use of future bars as if they were known earlier.
+5. **Describe regime and score setup context.** The intelligence module records a descriptive regime and explainable score components. An upward-only adaptive-threshold helper is implemented, but it is not yet connected to the live setup approval path.
+6. **Backtest.** The current walk-forward backtester specifically simulates the established BOS/order-block limit-entry setup. It uses chronological training folds and a later holdout, with conservative stop-first handling when a candle touches both stop and target. The broader event catalog is not yet wired into every simulated setup type.
+7. **Publish status.** The worker may publish fresh readiness/configuration to the existing score API. A result should be considered only when the API, symbol, timeframe, bar timestamp, history quality, holdout counts, and status all match.
+8. **Consider an order.** The EA uses only its SMC entry route and the current MT5 connection. The intended target is at least 1:3 reward-to-risk. The EA checks account exposure and broker responses; a request is not called a placed order unless the broker retcode confirms it.
 
-## Ubuntu status and website
+## Position risk and trade management
 
-- RR13 website: [https://169-58-149-237.sslip.io](https://169-58-149-237.sslip.io)
-- Performance page: [https://169-58-149-237.sslip.io/performance.html](https://169-58-149-237.sslip.io/performance.html)
-- Manual: [https://169-58-149-237.sslip.io/manual.html](https://169-58-149-237.sslip.io/manual.html)
-- Worker state: `systemctl status rr13-chart-worker --no-pager`
-- Worker progress: `journalctl -u rr13-chart-worker -f`
-- Feed and website health: `systemctl status rr13-feed rr13-site --no-pager`
-- Feed status endpoint: `https://169-58-149-237.sslip.io/api/status` (requires the feed bearer token)
+- Default risk per entry is 1%; terminal controls may select 1–5%.
+- Combined open-position and pending-order exposure is capped at 8% of equity by the EA. If any existing exposure cannot be valued because its stop is absent or contract calculation fails, the new entry is blocked.
+- Volume is calculated using MT5 `OrderCalcProfit`, the live contract, equity, entry, and stop. If broker minimum volume would exceed available risk, RR13 skips the entry.
+- The EA stops opening new entries after 10% equity loss from its stored broker-day starting equity. It cancels its pending RR13 orders and continues managing open stops; it does not force-close positions.
+- At +1R, the intended stop management moves risk toward break-even with a spread and configurable cost buffer, without changing the original target. Broker stop-distance and modification response still apply.
+- There is no arbitrary daily trade-count limit in the risk policy. Risk and setup filters can still reject a trade.
 
-Market bars, SMC results, score settings, and trade snapshots live in `/opt/rr13/data/rr13_market.db` on Ubuntu. Ubuntu secrets live in `/etc/rr13/rr13.env`, which should stay owner/root-readable. Back up the database and environment file securely.
+The EA's daily baseline is persisted as a terminal global variable when first observed that server day. If MT5 and the EA are both offline at the broker's midnight and no baseline was saved, the first observation after restart becomes the baseline; operators should account for this recovery limitation.
+
+## What is not ready for production
+
+- The authenticated Termalin SSH session was not available in the development session, so the Ubuntu host was not connected or changed.
+- No Dukascopy history was downloaded to the Ubuntu database in this work session; the importer needs Node.js and the authenticated feed URL/token.
+- PostgreSQL support has code but has not been tested against a PostgreSQL server or migrated in the Ubuntu systemd deployment. Current services still use SQLite.
+- Independent SMC scalping, timeframe performance rankings, dashboard START/STOP/configuration controls, correlation-aware portfolio exposure, and execution-quality analytics are not complete. The EA uses the built-in MT5 high-impact calendar filter; external event sources are not integrated.
+- Raw provider ticks are persisted with both quote sides, but the current strategy backtester simulates candle bars and does not replay raw ticks for fill modeling.
+- Backtests are simulated historical results. Demo forward results and live results must be kept separate and must not be inferred from backtest metrics.
+
+## Operator setup checklist
+
+1. Install the current EA build in the intended MT5 terminal and compile it in MetaEditor. Keep `StartEnabled=false` while validating connectivity and charts.
+2. Add the Ubuntu HTTPS origin to MT5's WebRequest allowlist. Store feed, score, and chart tokens in local terminal/server environment settings, never in the repository.
+3. Start the Python bridge on the Windows terminal host using the correct MT5 terminal path and `--follow-charts`.
+4. Verify `/health`, authenticated feed status, selected chart symbols, latest broker bars, and contract-spec rows from the Ubuntu side.
+5. Attach the EA to demo charts and wait for the bridge to synchronize history for the chosen symbols and periods.
+6. Inspect provider import provenance and the reconciliation quarantine before relying on outside data.
+7. Run the local suite with `python -m unittest discover -s tests -v`, then inspect per-symbol/timeframe holdout results. The presence of passing tests is not proof that an investment strategy is profitable.
+8. Use demo forward testing to validate order placement, retcodes, daily risk reset, break-even edits, restarts, and duplicate prevention before considering live deployment.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| `MT5 initialize failed` | Run the bridge on the Windows VPS where the logged-in MT5 terminal is running. The Ubuntu VPS cannot attach to the Windows terminal API. |
-| Chart does not appear on Ubuntu | Confirm the EA compiled and loaded, WebRequest domain is allowlisted, `ChartAPIToken` is correct, and the Experts tab has no HTTP error. |
-| Bridge reports no active charts | Keep the EA attached and ensure `RR13_FEED_TOKEN` is set; the bridge uses the feed token for `/api/selection`. |
-| Ubuntu says history is short | Raise MT5 **Max bars in chart**, restart MT5, allow history to download, and keep the bridge running. Check broker history availability. |
-| No setup becomes ready | Review worker logs and coverage first. A short sample may be analyzed but still fail the minimum out-of-sample trade-count, >60% win-rate, or positive-expectancy checks; the gate then stays closed. |
-| EA will not send an order | Check Algo Trading, `StartEnabled`, the M15 timeframe, spread/session/daily limits, the readiness score, order size rules, and broker minimum stop distance. |
-| Dashboard has no trades | Keep the bridge running with `RR13_TRADES_URL` and `RR13_TRADE_TOKEN`; the EA must use the configured magic number. |
-
-The MT5 Strategy Tester bypasses the remote Ubuntu approval gate; tester trades are not proof that the live readiness gate passed. Use a demo account to confirm the complete flow before enabling live orders. The EA, bridge, Ubuntu services, broker, and site can fail independently; the approval gate is designed to block a new SMC setup when its score is absent or stale.
+| No chart appears as selected | Confirm the EA is attached, chart registration token/URL are correct, MT5 WebRequest is allowed, and the Ubuntu API is reachable. |
+| No broker candles are stored | Confirm the bridge's terminal path, MT5 login, Market Watch symbol, requested timeframe, chart history availability, feed URL, and token. |
+| A period has sparse history | MT5 and the provider may not publish that period. Review row counts and gaps; do not treat aggregated or missing intervals as real candles. |
+| External prices are quarantined | Check source instrument, bid/ask side, timestamp/session alignment, contract size, and tick size. Keep independent prices separate until compatibility is established. |
+| No trade is placed | Read the EA log for stopped state, closed daily gate, SMC setup invalidation, stale/mismatched approval, spread/session/news gate, portfolio risk, stop distance, or broker rejection. |
+| Dashboard performance is empty | Confirm trade snapshots are reaching the site API. Historical simulated results are separate from broker trade history. |
+| Telegram reports HTTP 409 | The EA shares one poll lease and update cursor among its chart instances. Stop any other program or old EA instance polling the same Telegram bot token; Telegram permits only one active `getUpdates` poller per token. |

@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "initial_instruments": ["BTCUSD", "ETHUSD", "USOIL", "XAUUSD", "EURUSD"],
+  "maximum_instruments": 8,
+  "instruments": {
+    "BTCUSD": {
+      "dukascopy_id": "btcusd",
+      "dukascopy_source_mode": "ticks_to_m1",
+      "broker_candidates": ["BTCUSD"],
+      "external_use": "reference_only",
+      "notes": "Dukascopy lists ticks and H1+ candles; its BTC candle M1-M30 history is not published. M1 can only be derived from observed ticks."
+    },
+    "ETHUSD": {
+      "dukascopy_id": "ethusd",
+      "dukascopy_source_mode": "ticks_to_m1",
+      "broker_candidates": ["ETHUSD"],
+      "external_use": "reference_only",
+      "notes": "Broker contract and crypto trading schedule must be captured from MT5 and compared before external data is used for execution validation."
+    },
+    "USOIL": {
+      "dukascopy_id": "lightcmdusd",
+      "dukascopy_source_mode": "native_m1",
+      "broker_candidates": ["USOIL", "WTI", "XTIUSD"],
+      "external_use": "quarantine_until_contract_review",
+      "notes": "Dukascopy LIGHT.CMD/USD crude is a separate provider instrument. It is not asserted to be contract-identical to the Exness USOIL CFD."
+    },
+    "XAUUSD": {
+      "dukascopy_id": "xauusd",
+      "dukascopy_source_mode": "native_m1",
+      "broker_candidates": ["XAUUSD", "GOLD"],
+      "external_use": "reference_only",
+      "notes": "Store Dukascopy and Exness prices as distinct sources; compare, do not silently merge."
+    },
+    "EURUSD": {
+      "dukascopy_id": "eurusd",
+      "dukascopy_source_mode": "native_m1",
+      "broker_candidates": ["EURUSD"],
+      "external_use": "reference_only",
+      "notes": "Store Dukascopy and Exness prices as distinct sources; compare, do not silently merge."
+    }
+  },
+  "expansion_slots": 3
+}

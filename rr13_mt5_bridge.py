@@ -13,12 +13,56 @@ import urllib.error
 import urllib.request
 
 import MetaTrader5 as mt5
+from rr13_instruments import canonical_for_broker_symbol
 
-TIMEFRAMES = ("M15",)
+TIMEFRAMES = ("M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15",
+              "M20", "M30", "H1", "H2", "H3", "H4", "H6", "H8", "H12",
+              "D1", "W1", "MN1")
 STRATEGIES = {"smc": "SMC", "lb": "London Breakout", "tpb": "Trend Pullback",
               "ema": "EMA Cross", "scalp": "Scalper"}
 BATCH_SIZE = 5000
 FEED_SSL_CONTEXT = None
+
+
+def timeframe_history_count(timeframe, history_bars, history_years):
+    if history_bars > 0:
+        return history_bars
+    minutes = {"M1": 1, "M2": 2, "M3": 3, "M4": 4, "M5": 5, "M6": 6,
+               "M10": 10, "M12": 12, "M15": 15, "M20": 20, "M30": 30,
+               "H1": 60, "H2": 120, "H3": 180, "H4": 240, "H6": 360,
+               "H8": 480, "H12": 720, "D1": 1440, "W1": 10080}
+    if timeframe == "MN1":
+        return max(1, round(history_years * 12))
+    return max(1, round(history_years * 365.25 * 24 * 60 / minutes[timeframe]))
+
+
+def publish_instrument_spec(symbol, feed_url, token):
+    info = mt5.symbol_info(symbol)
+    if info is None:
+        print(f"Cannot read broker contract specification for {symbol}: {mt5.last_error()}")
+        return
+    payload = {
+        "broker": "Exness", "broker_symbol": symbol,
+        "canonical_symbol": canonical_for_broker_symbol(symbol),
+        "base_currency": str(getattr(info, "currency_base", "") or ""),
+        "quote_currency": str(getattr(info, "currency_profit", "") or ""),
+        "contract_size": float(getattr(info, "trade_contract_size", 0) or 0) or None,
+        "tick_size": float(getattr(info, "trade_tick_size", 0) or 0) or None,
+        "tick_value": float(getattr(info, "trade_tick_value", 0) or 0) or None,
+        "volume_min": float(getattr(info, "volume_min", 0) or 0) or None,
+        "volume_max": float(getattr(info, "volume_max", 0) or 0) or None,
+        "volume_step": float(getattr(info, "volume_step", 0) or 0) or None,
+        "metadata": {"digits": int(getattr(info, "digits", 0) or 0),
+                     "point": float(getattr(info, "point", 0) or 0),
+                     "trade_calc_mode": int(getattr(info, "trade_calc_mode", 0) or 0),
+                     "trade_mode": int(getattr(info, "trade_mode", 0) or 0)},
+    }
+    spec_url = feed_url.rsplit("/api/bars", 1)[0] + "/api/instruments/spec"
+    try:
+        post_json(spec_url, token, payload, feed_request=True)
+        print(f"Saved Exness contract specs for {symbol} ({payload['canonical_symbol']}).")
+    except Exception as exc:
+        print(f"Contract spec sync failed for {symbol}: {exc}")
 
 
 def post_json(url, token, payload, feed_request=False):
@@ -45,7 +89,7 @@ def fetch_selection(url, token):
 
 
 def active_chart_symbols(url, token):
-    """Only sync M15 symbols whose RR13 EA chart is currently registered."""
+    """Sync only symbols with an actively registered RR13 EA chart."""
     try:
         return fetch_selection(url, token)
     except Exception as exc:
@@ -56,10 +100,16 @@ def active_chart_symbols(url, token):
 def send_bar_batch(url, token, symbol, tf, batch):
     info = mt5.symbol_info(symbol)
     point = float(getattr(info, "point", 0.0)) if info else 0.0
-    bars = [{"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
-             "low": float(r["low"]), "close": float(r["close"]),
-             "spread": float(r["spread"]) * point if "spread" in (r.dtype.names or ()) else 0.0}
-            for r in batch]
+    fields = set(batch.dtype.names or ())
+    bars = []
+    for r in batch:
+        volume_basis = "real_volume" if "real_volume" in fields and float(r["real_volume"]) > 0 else "tick_volume"
+        volume_key = "real_volume" if volume_basis == "real_volume" else "tick_volume"
+        bars.append({"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
+                     "low": float(r["low"]), "close": float(r["close"]),
+                     "spread": float(r["spread"]) * point if "spread" in fields else 0.0,
+                     "volume": float(r[volume_key]) if volume_key in fields else None,
+                     "volume_basis": volume_basis if volume_key in fields else "unknown"})
     post_json(url, token, {"symbol": symbol, "timeframe": tf, "bars": bars}, feed_request=True)
 
 
@@ -70,14 +120,14 @@ def backfill(symbols, url, token, history_bars, history_years, last_bar, timefra
             continue
         for tf in timeframes:
             timeframe = getattr(mt5, "TIMEFRAME_" + tf)
-            if history_bars > 0 or tf == "M15":
+            if tf in TIMEFRAMES:
                 # The default request is five years, but callers can choose any
                 # history span and MT5 may return less based on local coverage.
                 # Request small position ranges: some terminals reject very
                 # large single count requests as invalid parameters. Position 1
                 # starts at the most recent completed bar, so reverse the chunks
                 # before uploading to store history in chronological order.
-                count = history_bars or round(history_years * 365.25 * 24 * 60 / 15)
+                count = timeframe_history_count(tf, history_bars, history_years)
                 chunks = []
                 start_pos = 1
                 fetched = 0
@@ -107,7 +157,7 @@ def backfill(symbols, url, token, history_bars, history_years, last_bar, timefra
                     print(f"Upload failed {symbol} {tf}: {exc}")
                 continue
             else:
-                print(f"Skip unsupported history timeframe {tf}; this bridge only syncs M15.")
+                print(f"Skip unsupported history timeframe {tf}.")
 
 
 def sync_new_bars(symbols, url, token, last_bar, timeframes=TIMEFRAMES):
@@ -129,7 +179,24 @@ def sync_new_bars(symbols, url, token, last_bar, timeframes=TIMEFRAMES):
 
 def strategy_from_comment(comment):
     tag = comment[5:] if comment.startswith("RR13 ") else comment.lower().replace("rr13", "").strip()
-    return STRATEGIES.get(tag, "Unknown")
+    key = tag.split()[0].lower() if tag else ""
+    return STRATEGIES.get(key, "Unknown")
+
+
+def rr13_magic_numbers(base_magic):
+    """Match the per-timeframe EA magic IDs, plus the legacy base ID."""
+    values = {int(base_magic)}
+    for name in TIMEFRAMES:
+        period = getattr(mt5, "TIMEFRAME_" + name, None)
+        if period is not None:
+            values.add(int(base_magic) + int(period))
+    return values
+
+
+def timeframe_from_comment(comment):
+    parts = comment.split()
+    candidate = parts[-1].upper() if len(parts) >= 3 and parts[0].upper() == "RR13" else ""
+    return candidate if candidate in TIMEFRAMES else ""
 
 
 def deal_time(epoch):
@@ -144,8 +211,9 @@ def trade_snapshots(args):
         print(f"MT5 deal history unavailable: {mt5.last_error()}")
         return []
     groups = {}
+    allowed_magics = rr13_magic_numbers(args.magic)
     for d in deals:
-        if int(getattr(d, "magic", 0)) != args.magic or not getattr(d, "position_id", 0):
+        if int(getattr(d, "magic", 0)) not in allowed_magics or not getattr(d, "position_id", 0):
             continue
         item = groups.setdefault(int(d.position_id), {"deals": [], "symbol": d.symbol})
         item["deals"].append(d)
@@ -153,7 +221,7 @@ def trade_snapshots(args):
     positions = mt5.positions_get()
     if positions:
         for p in positions:
-            if int(getattr(p, "magic", 0)) == args.magic:
+            if int(getattr(p, "magic", 0)) in allowed_magics:
                 active[int(getattr(p, "identifier", p.ticket))] = p
     currency = getattr(mt5.account_info(), "currency", "") if mt5.account_info() else ""
     result = []
@@ -179,7 +247,8 @@ def trade_snapshots(args):
         last_exit = max(exits, key=lambda d: (int(d.time_msc), int(d.ticket))) if exits else None
         payload = {
             "trade_id": str(position_id), "symbol": group["symbol"],
-            "strategy": strategy_from_comment(first.comment), "direction": side,
+            "strategy": strategy_from_comment(first.comment),
+            "timeframe": timeframe_from_comment(first.comment), "direction": side,
             "status": "closed" if closed else "open", "opened_at": deal_time(first.time),
             "closed_at": deal_time(close_time) if close_time else None,
             "volume": round(entry_volume, 8), "entry_price": round(entry_price, 10),
@@ -246,10 +315,12 @@ def main():
         sys.exit(f"MT5 initialize failed: {mt5.last_error()} (run this on the Windows terminal host)")
     symbols = active_chart_symbols(args.selection_url, args.feed_token)
     timeframes = TIMEFRAMES
-    print(f"Bridge connected to MT5; chart symbols={len(symbols)}, timeframes={','.join(timeframes)}.")
+    print(f"Bridge connected to MT5; chart symbols={len(symbols)}, timeframes={len(timeframes)}.")
     last_bar, sent = {}, {}
     backfilled = set()
     if symbols:
+        for symbol in symbols:
+            publish_instrument_spec(symbol, args.feed_url, args.feed_token)
         backfill(symbols, args.feed_url, args.feed_token, args.history_bars, args.history_years, last_bar, timeframes)
         backfilled.update(symbols)
     else:
@@ -264,6 +335,8 @@ def main():
                     new_symbols = [s for s in selected if s not in backfilled]
                     if new_symbols:
                         print(f"EA chart attached; backfilling {len(new_symbols)} chart symbol(s) for {args.history_years:g} years.")
+                        for symbol in new_symbols:
+                            publish_instrument_spec(symbol, args.feed_url, args.feed_token)
                         backfill(new_symbols, args.feed_url, args.feed_token, args.history_bars, args.history_years, last_bar, timeframes)
                         backfilled.update(new_symbols)
                     if selected != symbols:

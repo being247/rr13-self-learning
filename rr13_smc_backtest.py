@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Pair-specific SMC limit-order walk-forward tuner for RR13.
 
-It uses the available M15 history without requiring a fixed number of years.
-Parameters are selected on the first 80% and evaluated on the later 20%. A pair
-is ready only if the out-of-sample trade-count, win-rate and expectancy checks pass.
+It uses available history for any MT5 timeframe. Parameters are selected on
+chronological folds and evaluated on a later holdout. A symbol/timeframe pair is
+ready only when its out-of-sample trade-count, win-rate and expectancy checks pass.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -19,19 +20,19 @@ from itertools import product
 
 import numpy as np
 import pandas as pd
+from rr13_db import connect, ensure_schema
+from rr13_market_intelligence import TIMEFRAME_MINUTES, analyze_smc, classify_market_regime
 
 
-def load_bars(db_path: str, symbol: str) -> pd.DataFrame:
-    with sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True, timeout=30) as db:
-        columns = {r[1] for r in db.execute("PRAGMA table_info(bars)")}
-        spread_col = "spread" if "spread" in columns else "0 AS spread"
+def load_bars(db_path: str, symbol: str, timeframe: str) -> pd.DataFrame:
+    with connect(db_path, readonly=True) as db:
         rows = db.execute(
-            f"SELECT time,open,high,low,close,{spread_col} FROM bars "
-            "WHERE symbol=? AND timeframe='M15' ORDER BY time",
-            (symbol,),
+            "SELECT time,open,high,low,close,spread FROM bars "
+            "WHERE symbol=? AND timeframe=? ORDER BY time",
+            (symbol, timeframe),
         ).fetchall()
     if not rows:
-        raise ValueError(f"No M15 bars found for {symbol}")
+        raise ValueError(f"No {timeframe} bars found for {symbol}")
     df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close", "spread"])
     df["time"] = pd.to_datetime(df["time"], unit="s", utc=True)
     return df.drop_duplicates("time").sort_values("time").reset_index(drop=True)
@@ -65,7 +66,7 @@ def bos_events(df: pd.DataFrame, atr: np.ndarray, swing_len: int, lookback: int)
     last_hi = np.maximum.accumulate(np.where(mask_hi, idx, -1))
     last_lo = np.maximum.accumulate(np.where(mask_lo, idx, -1))
     events = {}
-    for t in range(max(260, swing_len + 4), n):
+    for t in range(max(30, swing_len * 2 + 6), n):
         # In the EA's series array a pivot must be at least swing_len+2 bars
         # behind the newest closed bar before it can be considered confirmed.
         eligible = t - (swing_len + 2)
@@ -98,7 +99,7 @@ def bos_events(df: pd.DataFrame, atr: np.ndarray, swing_len: int, lookback: int)
 
 def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
              start: int, end: int, rr: float, min_stop_points: float = 0.0):
-    """Conservative M15 simulation of RR13's SMC pending limit order and SL/TP."""
+    """Conservative selected-timeframe simulation of an SMC limit order and SL/TP."""
     o = df.open.to_numpy(dtype=float)
     h = df.high.to_numpy(dtype=float)
     l = df.low.to_numpy(dtype=float)
@@ -115,7 +116,7 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
             hit_sl = (l[i] <= p["sl"]) if p["direction"] == 1 else (h[i] + spread[i] >= p["sl"])
             hit_tp = (h[i] >= p["tp"]) if p["direction"] == 1 else (l[i] + spread[i] <= p["tp"])
             if hit_sl or hit_tp:
-                # If both levels are touched inside one M15 bar, count the stop first.
+                # If both levels are touched inside one bar, count the stop first.
                 outcome = -1.0 if hit_sl else rr
                 if outcome > 0:
                     wins += 1
@@ -132,7 +133,7 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
                 pending = None
             else:
                 # Buy limits trigger on Ask; sell limits trigger on Bid. The feed
-                # stores historical M15 spread in price units when the broker supplies it.
+                # stores historical spread in price units when the broker supplies it.
                 filled = (l[i] + spread[i] <= p["entry"]) if p["direction"] == 1 else (h[i] >= p["entry"])
                 if filled:
                     position = p
@@ -180,19 +181,49 @@ def parameter_grid():
                "buffer": buffer, "max_sl": max_sl}
 
 
-def save_result(db_path: str, symbol: str, result: dict):
-    with sqlite3.connect(db_path, timeout=30) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS rr13_smc_results(
-          symbol TEXT PRIMARY KEY, base_tf TEXT NOT NULL, config TEXT NOT NULL,
-          metrics TEXT NOT NULL, ready INTEGER NOT NULL, latest_bar INTEGER NOT NULL,
-          trained_utc INTEGER NOT NULL)""")
-        db.execute("""INSERT INTO rr13_smc_results VALUES(?,?,?,?,?,?,?)
-          ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,config=excluded.config,
-          metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,
-          trained_utc=excluded.trained_utc""",
-                   (symbol, "M15", json.dumps(result["config"], separators=(",", ":")),
-                    json.dumps(result, separators=(",", ":")), int(result["ready"]),
-                    result["latest_bar"], int(time.time())))
+def save_result(db_path: str, symbol: str, timeframe: str, result: dict):
+    config = json.dumps(result["config"], separators=(",", ":"))
+    metrics = json.dumps(result, separators=(",", ":"))
+    now = int(time.time())
+    with connect(db_path) as db:
+        ensure_schema(db)
+        db.execute("INSERT INTO rr13_smc_results_v2 VALUES(?,?,?,?,?,?,?) "
+                   "ON CONFLICT(symbol,timeframe) DO UPDATE SET config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
+                   (symbol, timeframe, config, metrics, int(result["ready"]), result["latest_bar"], now))
+        # Keep the established M15 score cache readable for the previous EA
+        # while the multi-timeframe contract rolls out.
+        if timeframe == "M15":
+            db.execute("CREATE TABLE IF NOT EXISTS rr13_smc_results(symbol TEXT PRIMARY KEY,base_tf TEXT NOT NULL,config TEXT NOT NULL,metrics TEXT NOT NULL,ready INTEGER NOT NULL,latest_bar INTEGER NOT NULL,trained_utc INTEGER NOT NULL)")
+            db.execute("INSERT INTO rr13_smc_results VALUES(?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
+                       (symbol, timeframe, config, metrics, int(result["ready"]), result["latest_bar"], now))
+
+
+def persist_structure_events(db_path: str, symbol: str, timeframe: str, df: pd.DataFrame):
+    """Persist source-labelled, confirmed SMC events for later pattern research."""
+    events = analyze_smc(df)
+    counts: dict[str, int] = {}
+    rows = []
+    version_payload = pd.util.hash_pandas_object(
+        df[["time", "open", "high", "low", "close"]], index=True).values.tobytes()
+    source_version = hashlib.sha256(version_payload).hexdigest()
+    for event in events:
+        counts[event.kind] = counts.get(event.kind, 0) + 1
+        stamp = int(pd.Timestamp(event.timestamp).timestamp())
+        details = json.dumps(event.details, separators=(",", ":"), default=lambda value: value.item() if hasattr(value, "item") else str(value))
+        event_id = hashlib.sha256(json.dumps([symbol, timeframe, source_version, stamp,
+                                               event.kind, event.direction, event.level, details],
+                                              separators=(",", ":"), default=str).encode()).hexdigest()
+        rows.append((event_id, symbol, timeframe, source_version, "exness_mt5", stamp,
+                     event.kind, event.direction, event.level, details))
+    with connect(db_path) as db:
+        ensure_schema(db)
+        db.executemany(
+            "INSERT INTO rr13_smc_event_records(event_id,symbol,timeframe,source_version,source,time,event_kind,direction,level,details) VALUES(?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(event_id) DO NOTHING",
+            rows,
+        )
+    return {"event_count": len(events), "event_counts": counts,
+            "regime": classify_market_regime(df)}
 
 
 def publish_score(result: dict):
@@ -204,7 +235,7 @@ def publish_score(result: dict):
     m = result["oos"]
     cfg = result["config"]
     payload = {
-        "version": "RR13AI1", "symbol": result["symbol"], "base_tf": "M15",
+        "version": "RR13AI1", "symbol": result["symbol"], "base_tf": result["base_tf"],
         "generated_utc": str(int(time.time())), "bar_utc": str(result["latest_bar"]),
         "p_long": 1 if result["ready_long"] else 0, "p_short": 1 if result["ready_short"] else 0,
         "thr_long": 0.6 if result["ready_long"] else 0,
@@ -225,19 +256,33 @@ def publish_score(result: dict):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--symbol", required=True)
+    p.add_argument("--timeframe", choices=TIMEFRAME_MINUTES, default="M15")
     p.add_argument("--db-path", default=os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db"))
-    p.add_argument("--min-bars", type=int, default=int(os.environ.get("RR13_MIN_M15_BARS", "1000")),
-                   help="minimum M15 sample required to run the walk-forward analysis")
+    p.add_argument("--min-bars", type=int, default=None,
+                   help="minimum sample; defaults to a timeframe-specific warm-up")
     p.add_argument("--rr", type=float, default=3.0)
     p.add_argument("--win-target", type=float, default=60.0)
     p.add_argument("--min-oos-trades", type=int, default=30)
     args = p.parse_args()
-    df = load_bars(args.db_path, args.symbol)
+    minutes = TIMEFRAME_MINUTES[args.timeframe]
+    if args.timeframe == "MN1":
+        default_min_bars = 24
+    elif args.timeframe == "W1":
+        default_min_bars = 80
+    elif args.timeframe == "D1":
+        default_min_bars = 250
+    elif minutes is not None and minutes <= 30:
+        default_min_bars = 1000
+    else:
+        default_min_bars = 400
+    min_bars = args.min_bars or int(os.environ.get("RR13_MIN_BARS_" + args.timeframe, default_min_bars))
+    df = load_bars(args.db_path, args.symbol, args.timeframe)
     span_years = (df.time.iloc[-1] - df.time.iloc[0]).total_seconds() / (365.25 * 86400)
     latest_bar = int(df.time.iloc[-1].timestamp())
-    if len(df) < args.min_bars:
-        raise SystemExit(f"Waiting for at least {args.min_bars} M15 bars for {args.symbol}; received {len(df)} bars ({span_years:.2f} years).")
+    if len(df) < min_bars:
+        raise SystemExit(f"Waiting for at least {min_bars} {args.timeframe} bars for {args.symbol}; received {len(df)} bars ({span_years:.2f} years).")
     atr = atr_values(df)
+    structure_report = persist_structure_events(args.db_path, args.symbol, args.timeframe, df)
     n = len(df)
     split = int(n * 0.8)
     candidates = []
@@ -265,12 +310,13 @@ def main():
         oos = simulate(df, atr, events, config, split, n - 1, args.rr)
         long_oos = simulate_direction(df, atr, events, config, split, n - 1, args.rr, 1)
         short_oos = simulate_direction(df, atr, events, config, split, n - 1, args.rr, -1)
-        result = {"symbol": args.symbol, "base_tf": "M15", "ready": False,
+        result = {"symbol": args.symbol, "base_tf": args.timeframe, "ready": False,
                   "ready_long": False, "ready_short": False, "config": config,
                   "oos": oos, "oos_long": long_oos, "oos_short": short_oos,
                   "training_candidates": 0, "analysis_mode": "default_config_descriptive_only",
-                  "history_years": round(span_years, 3), "bars": n, "latest_bar": latest_bar}
-        save_result(args.db_path, args.symbol, result)
+                  "history_years": round(span_years, 3), "bars": n, "latest_bar": latest_bar,
+                  "structure_analysis": structure_report}
+        save_result(args.db_path, args.symbol, args.timeframe, result)
         publish_score(result)
         print(f"{args.symbol}: no stable training configuration; default-config holdout is descriptive only and the score gate remains closed.")
         print(json.dumps(result, indent=2))
@@ -291,13 +337,14 @@ def main():
     ready_short = (combined_ready and short_oos["trades"] >= args.min_oos_trades
                    and short_oos["win_rate"] > args.win_target and short_oos["mean_r"] > 0)
     ready = ready_long or ready_short
-    result = {"symbol": args.symbol, "base_tf": "M15", "ready": ready,
+    result = {"symbol": args.symbol, "base_tf": args.timeframe, "ready": ready,
               "ready_long": ready_long, "ready_short": ready_short, "config": config,
               "oos": oos, "oos_long": long_oos, "oos_short": short_oos,
               "training_folds": training, "training_candidates": len(candidates),
               "history_years": round(span_years, 3), "latest_bar": latest_bar,
+              "structure_analysis": structure_report,
               "win_target": args.win_target, "rr": args.rr}
-    save_result(args.db_path, args.symbol, result)
+    save_result(args.db_path, args.symbol, args.timeframe, result)
     publish_score(result)
     print(json.dumps(result, indent=2))
 

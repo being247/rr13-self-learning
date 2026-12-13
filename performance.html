@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Private live RR13 M15 SMC limit-order trade history with actual MT5 results.">
+  <meta name="description" content="Private live RR13 multi-asset SMC trade history with actual MT5 results across supported chart timeframes.">
   <title>RR13 | Live Trade Performance</title>
   <style>
     :root{--navy:#10233A;--gold:#C7A36B;--paper:#F4F2EC;--ink:#1D2B3B;--muted:#5E6A77;--line:#D9D5CA;--card:#FFFFFF;--green:#286A53;--red:#9A5146}
@@ -24,7 +24,7 @@
 </head>
 <body>
   <header><div class="top"><a class="brand" href="index.html"><span class="mark">RR13</span><span><strong>RR13</strong><small>Live trade performance</small></span></a><nav aria-label="Site navigation"><a href="index.html">Website</a><a href="manual.html">Strategy manual</a></nav></div></header>
-  <section class="hero"><div class="hero-in"><div class="eyebrow">Private · Live MT5 history</div><h1>SMC trade performance.</h1><p>Review open positions and completed M15 SMC limit-order trades from your RR13 terminal. The Windows bridge syncs broker history to Ubuntu and this page refreshes automatically.</p></div></section>
+  <section class="hero"><div class="hero-in"><div class="eyebrow">Private · Live MT5 history</div><h1>SMC trade performance.</h1><p>Review open positions and completed SMC trades from your selected MT5 symbols and chart timeframes. The Windows bridge syncs broker history to Ubuntu and this page refreshes automatically.</p></div></section>
   <main>
     <section class="panel login" id="loginBox"><h2>Sign in to performance</h2><p>This trade history is private to your dashboard account.</p><form id="loginForm"><div class="login-row"><input id="password" type="password" autocomplete="current-password" required placeholder="Dashboard password" aria-label="Dashboard password"><button class="button primary" type="submit">Sign in</button></div></form><p class="status" id="loginStatus" role="status" aria-live="polite"></p></section>
     <section id="dashboard" hidden>
@@ -33,7 +33,7 @@
       <section class="stats" aria-label="Trade performance summary"><div class="stat"><span>Trades loaded</span><strong id="totalTrades">0</strong></div><div class="stat"><span>Closed</span><strong id="closedTrades">0</strong></div><div class="stat"><span>Win rate</span><strong id="winRate">—</strong></div><div class="stat"><span>Realized net</span><strong id="netPnl">—</strong></div><div class="stat"><span>Open positions</span><strong id="openTrades">0</strong></div></section>
       <div class="disclaimer">Net results are in the MT5 account currency and include recorded deal profit, swap, and commission. Confirm the terminal’s history if a broker reports a correction.</div>
       <section><div class="section-head"><div><div class="eyebrow">Strategy card</div><h2>SMC limit-order results</h2></div><p id="strategyCaption">Waiting for the MT5 bridge…</p></div><div class="strategy-grid" id="strategyGrid"></div></section>
-      <section><div class="log-head"><h2>Trade log</h2><div class="filters"><select id="strategyFilter" aria-label="Filter trades"><option value="">All SMC trades</option></select><input id="search" type="search" placeholder="Search symbol, side, or result" aria-label="Search trades"></div></div><div class="cards" id="tradeCards"></div><div class="empty" id="emptyState" hidden><strong>No trades received yet</strong><span>Attach the RR13 EA to an M15 chart and keep the Windows bridge running to sync broker history here.</span></div><button class="button secondary load-more" id="loadMoreBtn" type="button" hidden>Load older trades</button></section>
+      <section><div class="log-head"><h2>Trade log</h2><div class="filters"><select id="strategyFilter" aria-label="Filter trades"><option value="">All SMC trades</option></select><select id="timeframeFilter" aria-label="Filter by chart timeframe"><option value="">All timeframes</option></select><input id="search" type="search" placeholder="Search symbol, side, or result" aria-label="Search trades"></div></div><div class="cards" id="tradeCards"></div><div class="empty" id="emptyState" hidden><strong>No trades received yet</strong><span>Attach the RR13 EA to the charts you want monitored and keep the Windows bridge running to sync broker history here.</span></div><button class="button secondary load-more" id="loadMoreBtn" type="button" hidden>Load older trades</button></section>
     </section>
   </main>
   <footer><div><span>RR13 MetaTrader system · Private trade activity view.</span><a href="index.html">Return to website ↑</a></div></footer>
@@ -71,9 +71,12 @@
         document.getElementById("strategyGrid").innerHTML=names.map(name=>{const x=totals[name],wr=x.closed?`${(100*x.wins/x.closed).toFixed(0)}% win`:"no closed trades";const cur=x.currencies.size===1?[...x.currencies][0]:"USD";const netLabel=x.closed?fmtMoney(x.net,cur):"—";return `<article class="strategy"><span>Strategy · ${x.count} ${x.count===1?"trade":"trades"}</span><strong>${esc(name)}</strong><small>${wr} · net ${esc(netLabel)}</small></article>`;}).join("");
         const filter=document.getElementById("strategyFilter"),old=filter.value;
         filter.innerHTML='<option value="">All strategies</option>'+names.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join("");if(names.includes(old))filter.value=old;
-        const strategy=filter.value,query=document.getElementById("search").value.trim().toLowerCase();
-        const visible=trades.filter(t=>(!strategy||t.strategy===strategy)&&(!query||[t.symbol,t.direction,t.strategy,t.status,t.pnl,t.currency].join(" ").toLowerCase().includes(query)));
-        document.getElementById("tradeCards").innerHTML=visible.map(t=>{const side=String(t.direction||"").toLowerCase(),state=t.status==="closed"?"closed":"open",pnl=t.status==="closed"?fmtMoney(t.pnl,t.currency):"Open";const pclass=t.status==="closed"?(Number(t.pnl)>=0?"positive":"negative"):"";return `<article class="trade"><div class="trade-top"><div><div class="strategy-name">${esc(t.strategy)}</div><div class="symbol">${esc(t.symbol)} · ${esc(t.volume)} lots</div><span class="side ${side==="buy"?"buy":"sell"}">${esc(side)}</span></div><span class="badge ${state}">${state}</span></div><div class="trade-meta"><div><span>Opened</span><strong>${esc(fmtTime(t.opened_at))}</strong></div><div><span>${state==="closed"?"Closed":"Entry"}</span><strong>${esc(state==="closed"?fmtTime(t.closed_at):fmtMoney(t.entry_price,t.currency))}</strong></div><div><span>${state==="closed"?"Net result":"Net result so far"}</span><strong class="${pclass}">${esc(pnl)}</strong></div>${t.exit_price!=null?`<div><span>Exit price</span><strong>${esc(t.exit_price)}</strong></div>`:""}${t.close_reason?`<div><span>Close reason</span><strong>${esc(t.close_reason)}</strong></div>`:""}</div></article>`;}).join("");
+        const tfFilter=document.getElementById("timeframeFilter"),oldTf=tfFilter.value;
+        const timeframes=[...new Set(trades.map(t=>t.timeframe).filter(Boolean))].sort();
+        tfFilter.innerHTML='<option value="">All timeframes</option>'+timeframes.map(tf=>`<option value="${esc(tf)}">${esc(tf)}</option>`).join("");if(timeframes.includes(oldTf))tfFilter.value=oldTf;
+        const strategy=filter.value,timeframe=tfFilter.value,query=document.getElementById("search").value.trim().toLowerCase();
+        const visible=trades.filter(t=>(!strategy||t.strategy===strategy)&&(!timeframe||t.timeframe===timeframe)&&(!query||[t.symbol,t.direction,t.strategy,t.timeframe,t.status,t.pnl,t.currency].join(" ").toLowerCase().includes(query)));
+        document.getElementById("tradeCards").innerHTML=visible.map(t=>{const side=String(t.direction||"").toLowerCase(),state=t.status==="closed"?"closed":"open",pnl=t.status==="closed"?fmtMoney(t.pnl,t.currency):"Open";const pclass=t.status==="closed"?(Number(t.pnl)>=0?"positive":"negative"):"";return `<article class="trade"><div class="trade-top"><div><div class="strategy-name">${esc(t.strategy)}</div><div class="symbol">${esc(t.symbol)}${t.timeframe?` · ${esc(t.timeframe)}`:""} · ${esc(t.volume)} lots</div><span class="side ${side==="buy"?"buy":"sell"}">${esc(side)}</span></div><span class="badge ${state}">${state}</span></div><div class="trade-meta"><div><span>Opened</span><strong>${esc(fmtTime(t.opened_at))}</strong></div><div><span>${state==="closed"?"Closed":"Entry"}</span><strong>${esc(state==="closed"?fmtTime(t.closed_at):fmtMoney(t.entry_price,t.currency))}</strong></div><div><span>${state==="closed"?"Net result":"Net result so far"}</span><strong class="${pclass}">${esc(pnl)}</strong></div>${t.exit_price!=null?`<div><span>Exit price</span><strong>${esc(t.exit_price)}</strong></div>`:""}${t.close_reason?`<div><span>Close reason</span><strong>${esc(t.close_reason)}</strong></div>`:""}</div></article>`;}).join("");
         document.getElementById("emptyState").hidden=trades.length>0;
         document.getElementById("loadMoreBtn").hidden=!hasMore;
       }
@@ -82,7 +85,7 @@
       document.getElementById("logoutBtn").addEventListener("click",async()=>{try{await api("/api/session",{method:"DELETE"});}finally{trades=[];cursor=null;hasMore=false;render();showLogin("Signed out.");}});
       document.getElementById("refreshBtn").addEventListener("click",()=>loadPage(false));
       document.getElementById("loadMoreBtn").addEventListener("click",()=>loadPage(true));
-      document.getElementById("strategyFilter").addEventListener("change",render);document.getElementById("search").addEventListener("input",render);
+      document.getElementById("strategyFilter").addEventListener("change",render);document.getElementById("timeframeFilter").addEventListener("change",render);document.getElementById("search").addEventListener("input",render);
       api("/api/session").then(data=>{if(data.authenticated)showDashboard();}).catch(()=>{});
     })();
   </script>

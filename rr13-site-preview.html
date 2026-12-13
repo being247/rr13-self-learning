@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="RR13 is an M15 Smart Money Concepts trading system with chart-specific historical analysis, cautious validation, and MT5 execution.">
+  <meta name="description" content="RR13 is a multi-asset, multi-timeframe Smart Money Concepts research and MT5 execution system.">
   <meta name="theme-color" content="#101c2b">
-  <title>RR13 | M15 SMC Trading System</title>
+  <title>RR13 | Multi-Asset SMC Intelligence</title>
   <style>
     :root{--night:#101c2b;--navy:#17283a;--paper:#f4f1e9;--white:#fffdf8;--ink:#1b2937;--muted:#66717b;--gold:#c59a59;--gold-light:#e5c997;--line:#dcd6c9;--green:#547b68;--red:#9b5a4c;--serif:Georgia,'Times New Roman',serif;--sans:Inter,'Segoe UI',Arial,sans-serif}
     *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 var(--sans)}a{color:inherit}button,a{touch-action:manipulation}:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
@@ -34,13 +34,13 @@
 
   <main>
     <section class="hero"><div class="shell hero-grid">
-      <div><div class="eyebrow">One symbol · one timeframe · one method</div><h1>Research the chart.<br><em>Trade with a plan.</em></h1>
-        <p class="hero-copy">RR13 studies only the market symbols you choose in MetaTrader 5. Ubuntu analyzes available M15 history with a Smart Money Concepts limit-order strategy. The EA places and manages orders on the Windows terminal.</p>
+      <div><div class="eyebrow">Multi-asset · all-timeframe research · SMC execution</div><h1>Research the chart.<br><em>Trade with a plan.</em></h1>
+        <p class="hero-copy">RR13 studies selected MT5 symbols across all 21 supported periods using Smart Money Concepts. Ubuntu handles history and research; each EA instance trades its attached chart period through the Windows MT5 terminal.</p>
         <div class="actions"><a class="button primary" href="/manual.html">Explore the user manual</a><a class="button" href="/performance.html">Open performance</a></div>
-        <p class="hero-note"><strong>Flexible historical coverage.</strong> Analysis starts after 1,000 M15 bars; MT5 and your broker determine how much history is available.</p>
+        <p class="hero-note"><strong>Flexible historical coverage.</strong> Each symbol and timeframe uses the valid history available from its configured source. Missing candles are not invented.</p>
       </div>
       <div class="chart-card" aria-label="Illustration of an SMC break and order-block retest">
-        <div class="chart-head"><strong>Structure &amp; retest</strong><span>Illustrative · M15</span></div>
+        <div class="chart-head"><strong>Structure &amp; retest</strong><span>Illustrative · SMC</span></div>
         <svg class="chart" viewBox="0 0 520 245" role="img" aria-label="Decorative candlestick chart showing a structure break and order block">
           <g stroke="#ffffff12" stroke-width="1"><path d="M0 42H520M0 92H520M0 142H520M0 192H520"/><path d="M65 0V245M130 0V245M195 0V245M260 0V245M325 0V245M390 0V245M455 0V245"/></g>
           <rect x="253" y="114" width="150" height="36" rx="3" fill="#c59a5922" stroke="#c59a5977" stroke-dasharray="4 4"/>
@@ -53,34 +53,34 @@
     </div></section>
 
     <section class="ribbon" aria-label="System settings"><div class="shell ribbon-in">
-      <div class="ribbon-item"><span>Research chart</span><strong>M15 only</strong></div><div class="ribbon-item"><span>Signal method</span><strong>SMC structure</strong></div><div class="ribbon-item"><span>Entry style</span><strong>Limit order</strong></div><div class="ribbon-item"><span>Symbol selection</span><strong>EA-attached charts</strong></div>
+      <div class="ribbon-item"><span>Research periods</span><strong>All 21 MT5 frames</strong></div><div class="ribbon-item"><span>Signal method</span><strong>SMC structures</strong></div><div class="ribbon-item"><span>Entry style</span><strong>Limit order</strong></div><div class="ribbon-item"><span>Symbol selection</span><strong>EA-attached charts</strong></div>
     </div></section>
 
     <section class="section" id="method"><div class="shell">
       <div class="section-head"><div><div class="label">How the data moves</div><h2>From your chart to a reviewed setup.</h2></div><p>History collection is tied to the charts where you attach RR13. The learner works with the data MT5 can provide and reports when the sample is too thin for a reliable approval.</p></div>
       <div class="flow">
         <article class="flow-card"><span class="flow-n">01</span><h3>Select a chart</h3><p>Attach the EA to the symbol in MT5. Ubuntu learns that symbol while the EA keeps sending a heartbeat.</p><small>Windows · MT5 chart</small></article>
-        <article class="flow-card"><span class="flow-n">02</span><h3>Sync available bars</h3><p>The bridge sends completed M15 candles to Ubuntu. History length depends on MT5’s chart limit and broker history.</p><small>Windows → Ubuntu</small></article>
-        <article class="flow-card"><span class="flow-n">03</span><h3>Analyze and compare</h3><p>After a 1,000-bar warm-up, the worker studies SMC order-block setups across available history.</p><small>Ubuntu · SQLite</small></article>
+        <article class="flow-card"><span class="flow-n">02</span><h3>Sync available bars</h3><p>The bridge sends broker candles for eligible periods. History length depends on MT5’s chart limit and broker history.</p><small>Windows → Ubuntu</small></article>
+        <article class="flow-card"><span class="flow-n">03</span><h3>Analyze and compare</h3><p>The worker evaluates available symbol/timeframe history; independent provider prices remain separate and mismatches are quarantined.</p><small>Ubuntu · source-aware database</small></article>
         <article class="flow-card"><span class="flow-n">04</span><h3>Gate or stand aside</h3><p>The EA reads the current validation status. If it fails, that direction remains blocked from live entry.</p><small>Ubuntu → Windows</small></article>
       </div>
     </div></section>
 
     <section class="section dark"><div class="shell">
-      <div class="section-head"><div><div class="label">The active strategy</div><h2>One structure-based approach, kept deliberate.</h2></div><p>The current branch runs SMC on M15 with limit orders. Ubuntu learns settings; it does not send trades. MT5 remains the order execution and position-management environment.</p></div>
+      <div class="section-head"><div><div class="label">The active strategy</div><h2>One structure-based approach, kept deliberate.</h2></div><p>The EA routes its main entry path through SMC and limit orders. Python performs history analysis; MT5 remains the broker execution and position-management environment.</p></div>
       <div class="strategy-grid">
         <article class="strategy-main"><div class="eyebrow">Smart Money Concepts</div><h3>Break of structure → order block → limit retest</h3><p>RR13 looks for a close beyond a confirmed swing, locates an opposing candle around the impulse origin, then stages a pending order at the block edge. The setup expires or is cancelled when its structure is invalidated.</p>
-          <div class="steps"><div class="step"><strong>01 · Confirm</strong><span>Use closed M15 candles to confirm a swing break.</span></div><div class="step"><strong>02 · Locate</strong><span>Mark the nearest qualifying opposing candle as the block.</span></div><div class="step"><strong>03 · Place</strong><span>Calculate volume and submit a limit with stop and target.</span></div></div>
+          <div class="steps"><div class="step"><strong>01 · Confirm</strong><span>Use closed chart-period candles to confirm structure.</span></div><div class="step"><strong>02 · Locate</strong><span>Mark a qualifying opposing candle as the order block.</span></div><div class="step"><strong>03 · Place</strong><span>Calculate volume and submit a limit with stop and target.</span></div></div>
         </article>
         <aside class="strategy-side"><h3>Trade controls</h3><div class="rule"><span>Stop placement</span><strong>Past the block + ATR buffer</strong></div><div class="rule"><span>Wide setup</span><strong>Skipped above configured limit</strong></div><div class="rule"><span>Default target</span><strong>3R before costs</strong></div><div class="rule"><span>Order manager</span><strong>MT5 EA on Windows</strong></div><div class="rule"><span>Start state</span><strong>Off until enabled</strong></div></aside>
       </div>
     </div></section>
 
     <section class="section"><div class="shell">
-      <div class="section-head"><div><div class="label">Flexible history · fixed timeframe</div><h2>Analyze what’s available. Require evidence to trade.</h2></div><p>There is no five-year hard requirement. A shorter history can still produce a descriptive report; it may not produce enough evidence to authorize a live direction.</p></div>
+      <div class="section-head"><div><div class="label">Flexible history · 21 eligible timeframes</div><h2>Analyze what’s available. Require evidence to trade.</h2></div><p>Each symbol and timeframe has its own data coverage and holdout. A shorter history can produce a descriptive report; it may not produce enough evidence to authorize an entry.</p></div>
       <div class="columns">
-        <article class="info-card"><h3>What the learner does</h3><p>It selects parameters on earlier chronological folds and checks a later holdout segment. When no training choice qualifies, it reports a default-configuration holdout as descriptive only.</p><ul><li>Begins after 1,000 M15 bars are stored</li><li>Uses all available history for that symbol</li><li>Tracks spread from MT5 where supplied</li><li>Reports trades, win rate, mean R, and profit factor</li></ul></article>
-        <article class="info-card"><h3>What keeps a direction closed</h3><p>A backtest report does not itself authorize an order. Each direction must pass the required out-of-sample checks.</p><ul><li>At least 30 out-of-sample trades in that direction</li><li>Win rate strictly above 60%</li><li>Positive out-of-sample mean R</li><li>Fresh matching M15 approval in the EA</li></ul></article>
+        <article class="info-card"><h3>What the learner does</h3><p>It selects parameters on chronological folds and checks a later holdout segment for the implemented BOS/order-block limit strategy. Other catalogued structures are still being integrated into setup backtests.</p><ul><li>Runs separately per symbol and timeframe</li><li>Uses available broker history</li><li>Tracks spread where supplied</li><li>Reports trades, win rate, mean R, and profit factor</li></ul></article>
+        <article class="info-card"><h3>What keeps a direction closed</h3><p>A backtest report does not itself authorize an order. Each direction needs sufficient, fresh out-of-sample evidence and valid broker conditions.</p><ul><li>Minimum holdout trade sample</li><li>Configured win-rate and positive expectancy checks</li><li>Fresh symbol/timeframe approval in the EA</li><li>Demo forward validation before live use</li></ul></article>
       </div>
     </div></section>
 
@@ -90,23 +90,23 @@
     </div></section>
 
     <section class="section"><div class="shell">
-      <div class="section-head"><div><div class="label">Two VPS, one pipeline</div><h2>Each machine has a clear job.</h2></div><p>The bridge connects local MT5 data to the Ubuntu research service over authenticated HTTPS. SQLite keeps the history and results together on Ubuntu.</p></div>
-      <div class="architecture"><article class="host"><span class="host-tag">Windows VPS</span><h3>MT5 + RR13 EA + bridge</h3><p>Broker connection, attached-chart registration, M15 bar export, order placement, position control and trade snapshots.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Ubuntu VPS</span><h3>Feed + learner + website</h3><p>Authenticated APIs, SQLite market history, SMC walk-forward analysis, readiness scores, performance records and website hosting.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Your browser</span><h3>Manual + performance</h3><p>Read the operating guide and inspect the trade log served from the Ubuntu website.</p></article></div>
+      <div class="section-head"><div><div class="label">Two VPS, one pipeline</div><h2>Each machine has a clear job.</h2></div><p>The bridge connects MT5 data to the Ubuntu research service over authenticated HTTPS. Broker bars, outside-provider references, and their discrepancies are kept separate.</p></div>
+      <div class="architecture"><article class="host"><span class="host-tag">Windows VPS</span><h3>MT5 + RR13 EA + bridge</h3><p>Broker connection, attached-chart registration, supported-period bar export, SMC order placement and position management.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Ubuntu VPS</span><h3>Feed + learner + website</h3><p>Authenticated APIs, persistent market history, SMC walk-forward analysis, quality review and website hosting.</p></article><div class="arrow" aria-hidden="true">→</div><article class="host"><span class="host-tag">Your browser</span><h3>Manual + performance</h3><p>Read the operating guide and inspect records served from the Ubuntu website.</p></article></div>
     </div></section>
 
     <section class="section"><div class="shell">
       <div class="section-head"><div><div class="label">Common questions</div><h2>Know what the current version does.</h2></div></div>
       <div class="faq">
         <details><summary>Does it analyze every pair?</summary><p>No. Ubuntu follows only symbols with an active RR13 EA chart registration.</p></details>
-        <details><summary>Does it require five years?</summary><p>No. The worker analyzes available history after 1,000 M15 bars. MT5’s chart history limit and the broker determine the actual span.</p></details>
+        <details><summary>Does it require five years?</summary><p>No fixed five-year cutoff is used. Each symbol and timeframe is analyzed when its configured minimum sample and available history permit it.</p></details>
         <details><summary>Does Python place trades?</summary><p>No. Python analyzes bars and publishes approved settings. The EA on Windows sends broker orders.</p></details>
         <details><summary>What if the test misses the threshold?</summary><p>It can still show descriptive statistics, but the failing direction stays gated from live entries.</p></details>
         <details><summary>Does Strategy Tester use live approval?</summary><p>No. The EA bypasses the remote Ubuntu gate in Strategy Tester. Tester output does not mean the live direction passed validation.</p></details>
       </div>
     </div></section>
 
-    <section class="section" style="padding-top:0"><div class="shell"><div class="final-cta"><div><h2>Review the complete operating flow.</h2><p>The manual covers chart setup, history sync, validation, limit orders, risk controls and troubleshooting.</p></div><a class="button" href="/manual.html">Open the M15 SMC manual&nbsp; ↗</a></div></div></section>
+    <section class="section" style="padding-top:0"><div class="shell"><div class="final-cta"><div><h2>Review the complete operating flow.</h2><p>The manual covers chart setup, history sync, validation, limit orders, risk controls and troubleshooting.</p></div><a class="button" href="/manual.html">Open the SMC user manual&nbsp; ↗</a></div></div></section>
   </main>
-  <footer><div class="shell footer-in"><span>RR13 · M15 Smart Money Concepts · Ubuntu-hosted</span><nav class="footer-links" aria-label="Footer navigation"><a href="/manual.html">User manual</a><a href="/performance.html">Performance</a></nav></div></footer>
+  <footer><div class="shell footer-in"><span>RR13 · Multi-Asset SMC Intelligence · Ubuntu-hosted</span><nav class="footer-links" aria-label="Footer navigation"><a href="/manual.html">User manual</a><a href="/performance.html">Performance</a></nav></div></footer>
 </body>
 </html>

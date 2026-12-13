@@ -1,18 +1,51 @@
-# RR13 two VPS setup · M15 SMC
+# RR13 Multi-Asset SMC Intelligence Engine
 
-RR13 is split across two machines. The Windows VPS runs MetaTrader 5, the EA, and the Python bridge. Ubuntu stores history, trains and validates the SMC setup, hosts the APIs, and serves the website. The EA is the only order executor. The bridge follows only symbols with an attached RR13 EA chart; no all-pairs scan is used.
+RR13 is being extended from the earlier M15 chart workflow toward the supplied multi-asset, all-timeframe SMC execution brief. Work remains on the existing `version-4-m15-smc` branch.
 
-Read the [strategy manual](docs/rr13-strategy-user-manual.md) and [deployment guide](docs/system-architecture.md) before enabling live orders.
+## Current implementation status
 
-## Learning and execution
+- Supports the five initial canonical assets in `config/instruments.json` and reserves three expansion slots. Broker suffix matching refuses ambiguous matches.
+- The MT5 bridge and API accept all 21 MT5 periods. Broker bars and external reference prices are stored separately.
+- The EA now selects the attached chart timeframe, routes entries through its SMC path only, uses limit orders, caps requested portfolio risk at 8%, and checks broker retcodes before reporting an order as placed.
+- Python modules identify confirmed SMC structures and regime/quality metrics, and provide chronological walk-forward SMC limit-order backtesting.
+- Dukascopy import and broker/external discrepancy quarantine tools are present. **No historical provider dataset has been imported into the Ubuntu database in this workspace.** BTC/ETH M1-M30 provider coverage and the Exness oil contract mapping require particular care; see `config/instruments.json`.
+- SQLite remains the local default. A PostgreSQL adapter and schema are present, but PostgreSQL operation has not been exercised against a running PostgreSQL server. Ubuntu deployment still uses the existing SQLite service configuration until that migration is verified.
+- EA compilation and local Python tests pass; this does not establish live broker execution, backtest profitability, or demo-forward readiness. Keep live trading stopped.
 
-- The learning and execution timeframe is fixed to M15. The EA sends chart attach heartbeats for its symbol; Ubuntu analyzes it after a 1,000-bar warm-up, using however much valid history is available.
-- `rr13_mt5_bridge.py --follow-charts` reads the authenticated active-chart list, requests up to five years by default, and streams updates. Change the request with `--history-years`; MT5's **Max bars in chart** and broker availability determine how many bars are actually returned.
-- `rr13_smc_backtest.py` selects SMC limit-order parameters from the available history using chronological training folds and evaluates a later holdout. If no candidate qualifies, it reports the default setup descriptively but keeps the live gate closed. Short samples may fail the out-of-sample trade-count, win-rate and expectancy checks; the 60% target is a gate, never a promise.
-- `rr13_chart_worker.py` monitors attached charts and retrains/republishes their SMC configuration. An unready score keeps that direction blocked.
+## Local development
 
-## Storage and hosting
+Use Python 3.12 and create the ignored virtual environment:
 
-Market bars, SMC results, score records, and trade history use SQLite at `/opt/rr13/data/rr13_market.db` on Ubuntu. Ubuntu also serves the website and private APIs over HTTPS at `https://169-58-149-237.sslip.io`. The existing Stella Bebe site remains on its separate port 80 route. Keep tokens in `/etc/rr13/rr13.env` on Ubuntu and local EA/bridge settings on Windows; never commit them.
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
 
-The Ubuntu chart learner is `rr13-chart-worker.service`; market ingestion is `rr13-feed.service`; site/API is `rr13-site.service`. Windows requires the logged-in MT5 terminal to remain open, the bridge to run with `--follow-charts`, and the EA attached to each symbol you want to learn. See the deployment guide for exact startup steps.
+SQLite data defaults to `data/rr13_market.db`; set `RR13_MARKET_DB` to choose another file. Production PostgreSQL is selected with `RR13_DATABASE_URL`, but validate the adapter and schema against the intended PostgreSQL version before switching services.
+
+## External history import
+
+The importer needs Node.js 20+, `dukascopy-node` as pinned in `package.json`, and authenticated access to the Ubuntu market-feed endpoint. It requests at least two calendar years, keeps provider candles in `rr13_external_bars`, and stores raw bid/ask ticks in `rr13_external_ticks`; it never inserts external prices into Exness `bars`. Tick archives can be large; use `--skip-ticks` only if you deliberately want candle history without raw ticks.
+
+```powershell
+$env:RR13_FEED_URL = 'https://<ubuntu-host>/api/bars'
+$env:RR13_FEED_TOKEN = '<feed-token>'
+.\.venv\Scripts\python.exe .\rr13_dukascopy_import.py --years 2
+```
+
+To compare provider bid bars with broker bars and quarantine mismatches:
+
+```powershell
+.\.venv\Scripts\python.exe .\rr13_data_reconcile.py --symbol EURUSD --timeframe M15
+```
+
+Cross-reference results are not a price merge. Contract/session compatibility must be checked before any reference dataset is used to approve execution.
+
+## Windows MT5
+
+Compile `RR13_EA.mq5` in MetaEditor, add the website origin to MT5's WebRequest allowlist, and configure local tokens in the terminal. On the Windows terminal host, run the bridge with `--follow-charts`; the active chart registrations choose symbols while the bridge syncs eligible timeframes. Do not paste tokens into source control or chat.
+
+## Important limits
+
+The requested production system still needs full SMC event-to-setup learning integration, independent SMC scalping controls, dashboard controls/status, correlation/news/execution-quality safeguards, provider coverage validation, PostgreSQL deployment verification, and demo forward testing. There are no fabricated performance results. A backtest report is not evidence of a profitable strategy.

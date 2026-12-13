@@ -17,10 +17,13 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from rr13_db import connect as db_connect, ensure_schema
 
 DB_PATH = Path(os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db"))
 SITE_DIR = Path(os.environ.get("RR13_SITE_DIR", "/opt/rr13/site"))
-TIMEFRAMES = {"M1", "M5", "M15", "M30", "H1", "H4", "D1"}
+TIMEFRAMES = {"M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15",
+              "M20", "M30", "H1", "H2", "H3", "H4", "H6", "H8", "H12",
+              "D1", "W1", "MN1"}
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9._#-]{1,32}$")
 TRADE_ID_RE = re.compile(r"^[A-Za-z0-9._#-]{1,64}$")
 app = FastAPI(title="RR13", docs_url=None, redoc_url=None, openapi_url=None)
@@ -52,24 +55,8 @@ class ChartPing(BaseModel):
 
 
 def connect() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DB_PATH, timeout=30)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA busy_timeout=30000")
-    db.execute("PRAGMA journal_mode=WAL")
-    db.executescript("""
-      CREATE TABLE IF NOT EXISTS rr13_scores(
-        symbol TEXT NOT NULL, base_tf TEXT NOT NULL, payload TEXT NOT NULL,
-        updated_utc INTEGER NOT NULL, PRIMARY KEY(symbol,base_tf));
-      CREATE TABLE IF NOT EXISTS rr13_trades(
-        symbol TEXT NOT NULL, trade_id TEXT NOT NULL, payload TEXT NOT NULL,
-        opened_at TEXT NOT NULL, updated_utc INTEGER NOT NULL,
-        PRIMARY KEY(symbol,trade_id));
-      CREATE INDEX IF NOT EXISTS rr13_trades_opened_idx ON rr13_trades(opened_at DESC);
-      CREATE TABLE IF NOT EXISTS rr13_chart_requests(
-        symbol TEXT PRIMARY KEY, base_tf TEXT NOT NULL, first_seen INTEGER NOT NULL,
-        last_seen INTEGER NOT NULL, detached INTEGER NOT NULL DEFAULT 0);
-    """)
+    db = db_connect(DB_PATH)
+    ensure_schema(db)
     return db
 
 
@@ -126,10 +113,14 @@ def clean_trade(data: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid trade record")
     if volume <= 0 or not all(map(lambda x: x == x and abs(x) != float("inf"), (volume, entry_price, pnl))):
         raise HTTPException(status_code=400, detail="Invalid trade record")
+    timeframe = str(data.get("timeframe", "")).upper()[:8]
+    if timeframe and timeframe not in TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="Invalid trade timeframe")
     return {
         "trade_id": trade_id,
         "symbol": symbol,
         "strategy": str(data.get("strategy", "SMC"))[:48],
+        "timeframe": timeframe,
         "direction": data["direction"],
         "status": data["status"],
         "opened_at": opened_at,
@@ -242,9 +233,9 @@ async def chart_attach(payload: ChartPing, authorization: Annotated[str | None, 
         raise HTTPException(status_code=400, detail="Invalid chart request")
     now = int(time.time())
     with connect() as db:
-        db.execute("INSERT INTO rr13_chart_requests(symbol,base_tf,first_seen,last_seen,detached) VALUES(?,?,?,?,0) "
-                   "ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,last_seen=excluded.last_seen,detached=0",
-                   (payload.symbol, payload.base_tf, now, now))
+        db.execute("INSERT INTO rr13_chart_registrations(symbol,base_tf,first_seen,last_seen,detached) VALUES(?,?,?,?,0) "
+                   "ON CONFLICT(symbol,base_tf) DO UPDATE SET last_seen=excluded.last_seen,detached=0",
+                   (payload.symbol, payload.base_tf.upper(), now, now))
     return {"ok": True, "symbol": payload.symbol, "base_tf": payload.base_tf}
 
 
@@ -252,7 +243,8 @@ async def chart_attach(payload: ChartPing, authorization: Annotated[str | None, 
 async def chart_detach(payload: ChartPing, authorization: Annotated[str | None, Header()] = None):
     require_bearer(authorization, "RR13_CHART_TOKEN")
     with connect() as db:
-        db.execute("UPDATE rr13_chart_requests SET detached=1,last_seen=? WHERE symbol=?", (int(time.time()), payload.symbol))
+        db.execute("UPDATE rr13_chart_registrations SET detached=1,last_seen=? WHERE symbol=? AND base_tf=?",
+                   (int(time.time()), payload.symbol, payload.base_tf.upper()))
     return {"ok": True}
 
 

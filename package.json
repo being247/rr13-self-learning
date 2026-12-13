@@ -1,0 +1,7 @@
+{
+  "name": "rr13-market-data",
+  "private": true,
+  "description": "Pinned Dukascopy historical data downloader for RR13",
+  "engines": { "node": ">=20" },
+  "dependencies": { "dukascopy-node": "1.52.0" }
+}
