@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 20619)
-Total output lines: 1758
-
 //+------------------------------------------------------------------+
 //| RR13_EA.mq5  v3.0                                                |
 //| Multi-strategy 1:3 RR EA: SMC, London Breakout, Trend Pullback,  |
@@ -969,7 +966,66 @@ double ScalpProgress(double &plMoney)
       allPL += pl;
       if(isScalp) plMoney += pl;
    }
-   double bas…619 tokens truncated… f[0] && r[0].close < r[0].open) sig = -1;
+   double base = AccountInfoDouble(ACCOUNT_BALANCE) - allPL;
+   return base > 0 ? 100.0 * plMoney / base : 0;
+}
+
+string ScalpBlockReason()
+{
+   if(!g_trading)   return "Stopped";
+   if(!S_strat[4])  return "Scalper off";
+   if(g_lockDay == DayStart()) return "Daily loss limit reached";
+   double plm;
+   if(S_scalpTarget > 0 && ScalpProgress(plm) >= S_scalpTarget)
+      return StringFormat("%.0f%% %s target reached", S_scalpTarget, PeriodName(S_scalpPeriod));
+   double pl; int n, ns;
+   GetTodayStats(pl, n, ns);
+   if(ScalpMaxTradesDay > 0 && ns >= ScalpMaxTradesDay) return "Max scalps for today reached";
+   if(!InSession()) return "Outside trading session";
+   string ev;
+   if(NewsBlocked(ev)) return "High-impact news: " + ev;
+   return "";
+}
+
+void CheckScalpTarget()
+{
+   if(!S_strat[4] || S_scalpTarget <= 0) return;
+   datetime ps = ScalpPeriodStart();
+   if(g_scalpNotified == ps) return;
+   double plm;
+   double pct = ScalpProgress(plm);
+   if(pct < S_scalpTarget) return;
+   g_scalpNotified = ps;
+   ShowMenu(TgChatID, 0, "scalp", StringFormat("SCALP TARGET HIT: +%.2f%% (%.2f %s). No new scalps until the %s period resets.",
+                                               pct, plm, AccountInfoString(ACCOUNT_CURRENCY), PeriodName(S_scalpPeriod)));
+}
+
+void ScalpTick()
+{
+   if(!S_strat[4]) return;
+   datetime bar = iTime(_Symbol, S_scalpTF, 0);
+   if(bar == 0 || bar == g_lastScalpBar) return;
+
+   double f[], s[], a[], t[];
+   ArraySetAsSeries(f, true); ArraySetAsSeries(s, true); ArraySetAsSeries(a, true); ArraySetAsSeries(t, true);
+   if(CopyBuffer(hS_Fast, 0, 1, 2, f) < 2 || CopyBuffer(hS_Slow, 0, 1, 2, s) < 2 ||
+      CopyBuffer(hS_ATR, 0, 1, 1, a) < 1 || CopyBuffer(hS_Trend, 0, 1, 4, t) < 4)
+      return;
+   MqlRates r[];
+   ArraySetAsSeries(r, true);
+   int nb = CopyRates(_Symbol, S_scalpTF, 1, (int)MathMax(ScalpSwingBars, 2), r);
+   if(nb < 2) return;
+   g_lastScalpBar = bar;
+
+   // Trend: price on the right side of the trend EMA, EMA sloping that way, fast EMA above/below slow
+   double tClose = iClose(_Symbol, ScalpTrendTF, 1);
+   bool up   = tClose > t[0] && t[0] > t[3] && f[0] > s[0];
+   bool down = tClose < t[0] && t[0] < t[3] && f[0] < s[0];
+
+   // Entry: pullback into the slow EMA, then a candle closing back past the fast EMA with the trend
+   int sig = 0;
+   if(up   && (r[0].low  <= s[0] || r[1].low  <= s[1]) && r[0].close > f[0] && r[0].close > r[0].open) sig = 1;
+   if(down && (r[0].high >= s[0] || r[1].high >= s[1]) && r[0].close < f[0] && r[0].close < r[0].open) sig = -1;
    if(sig == 0) return;
 
    string why = ScalpBlockReason();
@@ -1699,4 +1755,3 @@ void HandleUpdate(const string &seg)
    else ShowMenu(chatId, 0, "main", "");   // any typed message opens the control panel
 }
 //+------------------------------------------------------------------+
-
