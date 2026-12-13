@@ -125,6 +125,11 @@ def ensure_schema(db: Database) -> None:
         opened_at TEXT NOT NULL, updated_utc INTEGER NOT NULL,
         PRIMARY KEY(symbol,trade_id));
       CREATE INDEX IF NOT EXISTS rr13_trades_opened_idx ON rr13_trades(opened_at);
+      CREATE TABLE IF NOT EXISTS rr13_public_performance_snapshots(
+        snapshot_utc BIGINT PRIMARY KEY, captured_utc BIGINT NOT NULL,
+        closed_trades BIGINT NOT NULL, wins BIGINT NOT NULL,
+        losses BIGINT NOT NULL, breakeven BIGINT NOT NULL,
+        win_rate DOUBLE PRECISION);
       CREATE TABLE IF NOT EXISTS rr13_chart_registrations(
         symbol TEXT NOT NULL, base_tf TEXT NOT NULL, first_seen INTEGER NOT NULL,
         last_seen INTEGER NOT NULL, detached INTEGER NOT NULL DEFAULT 0,

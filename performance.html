@@ -23,10 +23,11 @@
     @media(max-width:900px){.stats{grid-template-columns:repeat(3,1fr)}.strategy-grid{grid-template-columns:repeat(3,1fr)}}
     @media(max-width:620px){.top{padding:11px 15px}.hero{padding:34px 16px}main{padding:0 14px;margin-top:18px}.stats{grid-template-columns:repeat(2,1fr);gap:8px}.stat{padding:14px}.strategy-grid{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}.dashbar{align-items:flex-start}.trade-meta{grid-template-columns:repeat(2,1fr)}footer div{flex-direction:column}}
     @media(max-width:400px){.login-row{flex-direction:column}.login-row .button{width:100%}.section-head{display:block}.section-head p{margin-top:6px}}
+    h1,h2,h3,.brand strong,.mark,.dashbar strong,.stat strong,.strategy-name,.strategy strong,.empty strong{font-family:Inter,"Segoe UI",Arial,sans-serif!important;letter-spacing:normal!important}
   </style>
 </head>
 <body>
-  <header><div class="top"><a class="brand" href="index.html"><span class="mark">RR13</span><span><strong>RR13</strong><small>Autonomous Market Intelligence</small></span></a><nav aria-label="Site navigation"><a href="index.html">Website</a><a href="manual.html">Strategy manual</a><a href="credentials.html">API keys</a></nav></div></header>
+  <header><div class="top"><a class="brand" href="index.html"><span class="mark">RR13</span><span><strong>RR13</strong><small>Autonomous Market Intelligence</small></span></a><nav aria-label="Site navigation"><a href="index.html">Website</a><a href="public-performance.html">Public performance</a><a href="manual.html">Strategy manual</a><a href="credentials.html">API keys</a></nav></div></header>
   <section class="hero"><div class="hero-in"><div class="eyebrow">Private · Live MT5 history</div><h1>SMC trade performance.</h1><p>Review open positions and completed SMC trades from your selected symbols and chart timeframes. The connected MT5 bridge syncs broker history with RR13, and this page refreshes automatically.</p></div></section>
   <main>
     <section class="panel login" id="loginBox"><h2>Sign in to performance</h2><p>This trade history is private to your dashboard account.</p><form id="loginForm"><div class="login-row"><input id="password" type="password" autocomplete="current-password" required placeholder="Dashboard password" aria-label="Dashboard password"><button class="button primary" type="submit">Sign in</button></div></form><p class="status" id="loginStatus" role="status" aria-live="polite"></p></section>

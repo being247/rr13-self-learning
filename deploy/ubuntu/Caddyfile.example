@@ -37,6 +37,9 @@ rr13.online, www.rr13.online {
     handle /api/credentials {
         reverse_proxy 127.0.0.1:8092
     }
+    handle /api/public-performance {
+        reverse_proxy 127.0.0.1:8092
+    }
     handle /api/* {
         respond 404
     }

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="View RR13's public, aggregated trading progress. Verified closed-trade totals and win-rate history refresh every four hours.">
+  <meta name="robots" content="index,follow,max-image-preview:large">
+  <link rel="canonical" href="https://rr13.online/public-performance.html">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#172535">
+  <title>RR13 | Public Performance</title>
+  <style>
+    :root{--navy:#172535;--paper:#f4f3ef;--white:#fff;--ink:#1c2935;--muted:#66727e;--line:#dfe2e3;--accent:#b38a53;--green:#34725c;--red:#a15349;--font:Inter,"Segoe UI",Arial,sans-serif}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 var(--font)}a{color:inherit}
+    header{background:var(--navy);color:#fff}.top{width:min(1080px,calc(100% - 36px));min-height:70px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:20px}.brand{display:flex;align-items:center;gap:11px;text-decoration:none}.mark{width:40px;height:40px;display:grid;place-items:center;border:1px solid var(--accent);color:#e2c99f;font-size:11px;font-weight:750;letter-spacing:.06em}.brand strong{font-size:16px;letter-spacing:.08em}.brand small{display:block;color:#bac4cc;font-size:9px;letter-spacing:.13em;text-transform:uppercase}.nav{display:flex;gap:18px;align-items:center}.nav a{color:#e4e8ec;text-decoration:none;font-size:12px}.nav a:hover{color:#e2c99f}
+    .hero{padding:54px 18px;background:var(--navy);color:#fff}.hero-in{width:min(1080px,100%);margin:auto}.eyebrow{color:#e2c99f;font-size:10px;font-weight:750;letter-spacing:.16em;text-transform:uppercase}.hero h1{max-width:700px;margin:11px 0 10px;font-size:clamp(34px,5vw,52px);line-height:1.08;letter-spacing:-.035em}.hero p{max-width:730px;margin:0;color:#c8d0d6;font-size:14px}
+    main{width:min(1080px,calc(100% - 36px));margin:28px auto 70px}.updated{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 14px;color:var(--muted);font-size:11px}.status{min-height:20px}.status.error{color:var(--red)}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat,.panel{border:1px solid var(--line);background:var(--white);border-radius:12px}.stat{padding:19px}.stat span{display:block;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.stat strong{display:block;margin-top:8px;font-size:clamp(23px,3vw,32px);font-weight:650;letter-spacing:-.03em}.panel{margin-top:14px;padding:22px}.panel-head{display:flex;justify-content:space-between;gap:16px;align-items:end;margin-bottom:15px}.panel h2{margin:0;font-size:20px;font-weight:650;letter-spacing:-.02em}.panel-head p{margin:4px 0 0;color:var(--muted);font-size:11px}.chart{width:100%;min-height:240px;overflow:hidden}.chart svg{display:block;width:100%;height:auto}.chart-empty{display:grid;min-height:230px;place-items:center;color:var(--muted);font-size:13px;text-align:center}.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:11px}.legend span:before{display:inline-block;width:9px;height:9px;margin-right:7px;border-radius:50%;background:var(--accent);content:""}.privacy{margin-top:14px;padding:14px 17px;border-left:3px solid var(--accent);background:#fff;color:#52606d;font-size:11px}.disclaimer{margin:12px 0;color:var(--muted);font-size:10px}footer{padding:22px;background:var(--navy);color:#c2cbd2;font-size:11px}footer div{width:min(1080px,calc(100% - 36px));margin:auto;display:flex;justify-content:space-between;gap:15px}footer a{color:#e2c99f;text-decoration:none}
+    @media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.panel{padding:16px}.panel-head{display:block}.nav{gap:10px}.nav a{font-size:10px}}@media(max-width:430px){.top{min-height:62px}.brand small{font-size:8px}.nav a:first-child{display:none}.hero{padding:39px 14px}.updated{display:block}.updated span{display:block;margin-top:4px}footer div{flex-direction:column}}
+  </style>
+</head>
+<body>
+  <header><div class="top"><a class="brand" href="/" aria-label="RR13 home"><span class="mark">RR13</span><span><strong>RR13</strong><small>Autonomous Market Intelligence</small></span></a><nav class="nav" aria-label="Site navigation"><a href="/">Overview</a><a href="/manual.html">Strategy guide</a><a href="/#pricing">Pricing</a></nav></div></header>
+  <section class="hero"><div class="hero-in"><div class="eyebrow">Open progress report · updates every 4 hours</div><h1>RR13, in public view.</h1><p>A clear, aggregated view of closed-trade progress over time. This page shows counts and win-rate history; it does not expose individual trades, symbols, position sizes or cash balances.</p></div></section>
+  <main>
+    <div class="updated"><div><strong>Snapshot:</strong> <span id="asOf">Loading…</span> · <span id="nextUpdate">Next update pending</span></div><div id="status" class="status" role="status" aria-live="polite">Connecting to performance data…</div></div>
+    <section class="stats" aria-label="Aggregated RR13 performance">
+      <article class="stat"><span>Closed trades</span><strong id="closedTrades">—</strong></article>
+      <article class="stat"><span>Win rate</span><strong id="winRate">—</strong></article>
+      <article class="stat"><span>Wins</span><strong id="wins">—</strong></article>
+      <article class="stat"><span>Losses · break-even</span><strong id="losses">—</strong></article>
+    </section>
+    <section class="panel"><div class="panel-head"><div><h2>Progress over time</h2><p>Win-rate trend across four-hour snapshots. Counts above show the sample size; the history chart covers the latest 180 days.</p></div></div><div id="chart" class="chart"><div class="chart-empty">Waiting for the first performance snapshot…</div></div><div class="legend"><span>Win rate</span><span style="color:#66727e">Snapshot count: <strong id="snapshotCount">0</strong></span></div></section>
+    <div class="privacy"><strong>Public data policy:</strong> only aggregate totals and win-rate snapshots are shown. RR13 does not publish trade IDs, exact instruments, direction, volume, account balance or cash profit/loss here.</div>
+    <p class="disclaimer">Historical trading results are not a promise of future results. Win rate does not show risk, costs, drawdown or profitability. Use the detailed private dashboard to review your own account and test RR13 on demo before use.</p>
+  </main>
+  <footer><div><span>RR13 — Autonomous Market Intelligence</span><span><a href="/">Overview</a> · <a href="/manual.html">Strategy guide</a> · <a href="/#pricing">Pricing</a></span></div></footer>
+  <script>
+    (()=>{
+      "use strict";
+      const FOUR_HOURS=4*60*60*1000;let lastHistory=[];
+      const number=n=>new Intl.NumberFormat().format(Number(n||0));
+      const when=seconds=>seconds?new Date(Number(seconds)*1000).toLocaleString():"—";
+      function draw(history){
+        const host=document.getElementById("chart");
+        const points=(history||[]).filter(x=>Number.isFinite(Number(x.win_rate))).map(x=>({t:Number(x.snapshot_utc),r:Number(x.win_rate),n:Number(x.closed_trades)}));
+        if(!points.length){host.innerHTML='<div class="chart-empty">No closed trades have been reported yet. The chart will appear after RR13 records its first closed trades.</div>';return;}
+        const w=960,h=260,left=54,right=22,top=18,bottom=38,pw=w-left-right,ph=h-top-bottom;
+        const coords=points.map((p,i)=>({x:left+(points.length===1?pw/2:i*pw/(points.length-1)),y:top+(100-Math.max(0,Math.min(100,p.r)))*ph/100,p}));
+        const grid=[0,25,50,75,100].map(v=>{const y=top+(100-v)*ph/100;return `<line x1="${left}" y1="${y}" x2="${w-right}" y2="${y}" stroke="#e3e6e6"/><text x="${left-10}" y="${y+4}" text-anchor="end" fill="#71808d" font-size="11">${v}%</text>`;}).join("");
+        const poly=coords.map(p=>`${p.x},${p.y}`).join(" ");
+        const dots=coords.length<100?coords.map(p=>`<circle cx="${p.x}" cy="${p.y}" r="3.2" fill="#b38a53"><title>${p.p.r.toFixed(1)}% · ${number(p.p.n)} closed trades · ${when(p.p.t)}</title></circle>`).join(""):"";
+        const first=when(points[0].t),last=when(points[points.length-1].t);
+        host.innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Win-rate history from ${first} to ${last}">${grid}<polyline points="${poly}" fill="none" stroke="#b38a53" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${dots}<text x="${left}" y="${h-8}" fill="#71808d" font-size="10">${first}</text><text x="${w-right}" y="${h-8}" text-anchor="end" fill="#71808d" font-size="10">${last}</text></svg>`;
+      }
+      async function refresh(){
+        const status=document.getElementById("status");status.classList.remove("error");
+        try{
+          const response=await fetch("/api/public-performance",{cache:"no-store",credentials:"omit"});
+          if(!response.ok)throw new Error(`Performance data unavailable (${response.status})`);
+          const data=await response.json(),s=data.summary;
+          if(s){
+            document.getElementById("closedTrades").textContent=number(s.closed_trades);
+            document.getElementById("winRate").textContent=s.win_rate==null?"—":`${Number(s.win_rate).toFixed(1)}%`;
+            document.getElementById("wins").textContent=number(s.wins);
+            document.getElementById("losses").textContent=`${number(s.losses)} · ${number(s.breakeven)}`;
+            document.getElementById("asOf").textContent=when(s.captured_utc);
+          }else{document.getElementById("asOf").textContent="No data snapshot yet";}
+          document.getElementById("nextUpdate").textContent=`Next snapshot after ${when(data.next_update_utc)}`;
+          lastHistory=data.history||[];document.getElementById("snapshotCount").textContent=number(lastHistory.length);
+          draw(lastHistory);status.textContent="Public aggregate connected · refreshes every four hours.";
+        }catch(error){status.textContent=error.message;status.classList.add("error");}
+      }
+      refresh();setInterval(refresh,FOUR_HOURS);window.addEventListener("resize",()=>draw(lastHistory));
+    })();
+  </script>
+</body>
+</html>

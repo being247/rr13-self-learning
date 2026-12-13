@@ -27,6 +27,7 @@ TIMEFRAMES = {"M1", "M2", "M3", "M4", "M5", "M6", "M10", "M12", "M15",
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9._#-]{1,32}$")
 TRADE_ID_RE = re.compile(r"^[A-Za-z0-9._#-]{1,64}$")
 app = FastAPI(title="RR13", docs_url=None, redoc_url=None, openapi_url=None)
+PUBLIC_PERFORMANCE_INTERVAL = 4 * 60 * 60
 
 
 class Score(BaseModel):
@@ -201,6 +202,69 @@ async def trades(request: Request, authorization: Annotated[str | None, Header()
     has_more = len(rows) > limit
     records = [json.loads(row["payload"]) for row in rows[:limit]]
     return {"trades": records, "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}
+
+
+@app.get("/api/public-performance")
+def public_performance():
+    """Publish an anonymized, all-time trade snapshot, refreshed once per four-hour window."""
+    now = int(time.time())
+    snapshot_utc = now - (now % PUBLIC_PERFORMANCE_INTERVAL)
+    history_floor = snapshot_utc - 180 * 24 * 60 * 60
+    with connect() as db:
+        latest = db.execute(
+            "SELECT snapshot_utc FROM rr13_public_performance_snapshots ORDER BY snapshot_utc DESC LIMIT 1"
+        ).fetchone()
+        if not latest or int(latest["snapshot_utc"]) < snapshot_utc:
+            counts = {"closed_trades": 0, "wins": 0, "losses": 0, "breakeven": 0}
+            rows = db.execute("SELECT payload FROM rr13_trades").fetchall()
+            for row in rows:
+                try:
+                    trade = json.loads(row["payload"])
+                    if trade.get("status") != "closed":
+                        continue
+                    pnl = float(trade.get("pnl", 0))
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                counts["closed_trades"] += 1
+                counts["wins" if pnl > 0 else "losses" if pnl < 0 else "breakeven"] += 1
+            total = counts["closed_trades"]
+            win_rate = round(counts["wins"] * 100.0 / total, 1) if total else None
+            db.execute(
+                "INSERT INTO rr13_public_performance_snapshots "
+                "(snapshot_utc,captured_utc,closed_trades,wins,losses,breakeven,win_rate) "
+                "VALUES(?,?,?,?,?,?,?) ON CONFLICT(snapshot_utc) DO NOTHING",
+                (snapshot_utc, now, counts["closed_trades"], counts["wins"], counts["losses"],
+                 counts["breakeven"], win_rate),
+            )
+            db.execute("DELETE FROM rr13_public_performance_snapshots WHERE snapshot_utc < ?", (history_floor,))
+        snapshots = db.execute(
+            "SELECT snapshot_utc,captured_utc,closed_trades,wins,losses,breakeven,win_rate "
+            "FROM rr13_public_performance_snapshots WHERE snapshot_utc >= ? ORDER BY snapshot_utc",
+            (history_floor,),
+        ).fetchall()
+    if not snapshots:
+        return {"summary": None, "history": [], "next_update_utc": now + PUBLIC_PERFORMANCE_INTERVAL,
+                "refresh_interval_seconds": PUBLIC_PERFORMANCE_INTERVAL}
+    latest_snapshot = snapshots[-1]
+    def public_row(row):
+        return {
+            "captured_utc": int(row["captured_utc"]),
+            "closed_trades": int(row["closed_trades"]),
+            "wins": int(row["wins"]),
+            "losses": int(row["losses"]),
+            "breakeven": int(row["breakeven"]),
+            "win_rate": row["win_rate"],
+        }
+    return {
+        "summary": public_row(latest_snapshot),
+        "history": [
+            {"snapshot_utc": int(row["snapshot_utc"]), "closed_trades": int(row["closed_trades"]),
+             "win_rate": row["win_rate"]}
+            for row in snapshots
+        ],
+        "next_update_utc": int(latest_snapshot["captured_utc"]) + PUBLIC_PERFORMANCE_INTERVAL,
+        "refresh_interval_seconds": PUBLIC_PERFORMANCE_INTERVAL,
+    }
 
 
 @app.api_route("/api/session", methods=["GET", "POST", "DELETE"])
