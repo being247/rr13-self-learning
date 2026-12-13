@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /performance.html
+Disallow: /credentials.html
+Disallow: /api/
+
+Sitemap: https://rr13.online/sitemap.xml
