@@ -1,11 +1,10 @@
 //+------------------------------------------------------------------+
-//| RR13_EA.mq5  v3.0                                                |
-//| Multi-strategy 1:3 RR EA: SMC, London Breakout, Trend Pullback,  |
-//| EMA Cross. Interactive Telegram menus, toggleable filters, and   |
-//| an interactive HTML dashboard you can open from Telegram.        |
+//| RR13 M15 SMC EA                                                   |
+//| Attached-chart history registration, validated SMC limit orders,  |
+//| risk controls, Telegram status, and a local HTML dashboard.        |
 //+------------------------------------------------------------------+
 #property version   "3.30"
-#property description "Multi-strategy 1:3 RR EA with Telegram control panel and dashboard."
+#property description "M15 SMC limit-order EA with Ubuntu validation and risk controls."
 #include <Trade/Trade.mqh>
 
 //=== Inputs (defaults - most can be changed live from Telegram) =====
@@ -63,11 +62,11 @@ input int             ScalpMaxSpreadPoints = 20;
 input double          ScalpTargetPercent   = 20.0;       // Pause scalping once this profit % is reached
 input int             ScalpTargetPeriod    = 2;          // 0 = daily, 1 = weekly, 2 = monthly
 
-input group "AI gate (needs: python rr13_learn.py live ...)"
+input group "Ubuntu SMC validation gate"
 input bool            UseAIGate           = true;       // Require an approved, fresh Ubuntu SMC validation score
-input double          AIThresholdOverride = 0.0;        // 0 = use the threshold the model found
+input double          AIThresholdOverride = 0.0;        // 0 = use the threshold from Ubuntu validation
 input int             AIMaxAgeBars        = 3;          // Model output older than this many bars = gate closed
-input ENUM_TIMEFRAMES AIBaseTF            = PERIOD_M15; // Must match --base used in rr13_learn.py
+input ENUM_TIMEFRAMES AIBaseTF            = PERIOD_M15; // Validation protocol is fixed to M15
 input string          ScoreAPIUrl         = "https://169-58-149-237.sslip.io/api/scores";
 input string          ScoreAPIToken       = "";        // Private score token; keep in local terminal settings
 input string          ChartAPIUrl          = "https://169-58-149-237.sslip.io/api/charts/attach";
@@ -806,7 +805,7 @@ void RiskGuard()
    }
 }
 
-//=== AI gate + signal log ===========================================
+//=== Ubuntu SMC validation gate + signal log ========================
 string DataFile(const string suffix)
 {
    string n = "RR13_" + _Symbol + "_" + suffix;
@@ -814,75 +813,58 @@ string DataFile(const string suffix)
    return n;
 }
 
-// Reads rr13_learn.py score contract v1:
-// RR13AI1,symbol,base_tf,generated_utc,bar_utc,p_long,p_short,thr_long,thr_short
+// Reads the authenticated Ubuntu RR13AI1 validation response.
 bool AIAllows(bool isBuy, string &note)
 {
    if(!S_aiGate || IsTester()) return true;
    string expectedSymbol = _Symbol;
    StringReplace(expectedSymbol, "/", "");
-   string version, scoreSymbol, baseTf, generatedText, barText;
-   string longText, shortText, longThresholdText, shortThresholdText;
-   if(ScoreAPIUrl != "")
-   {
-      if(ScoreAPIToken == "") { note = "AI gate: remote score token is missing"; return false; }
-      string url = ScoreAPIUrl + (StringFind(ScoreAPIUrl, "?") >= 0 ? "&" : "?")
-                 + "symbol=" + expectedSymbol + "&base_tf=" + TFName(AIBaseTF);
-      string headers = "Authorization: Bearer " + ScoreAPIToken + "\r\nAccept: application/json\r\n";
-      char requestData[];
-      char response[];
-      string responseHeaders;
-      ResetLastError();
-      int status = WebRequest("GET", url, headers, 5000, requestData, response, responseHeaders);
-      if(status != 200)
-      {
-         note = StringFormat("AI gate: score API unavailable (HTTP %d, error %d)", status, GetLastError());
-         return false;
-      }
-      string json = CharArrayToString(response, 0, -1, CP_UTF8);
-      version = JsonStr(json, "version");
-      scoreSymbol = JsonStr(json, "symbol");
-      baseTf = JsonStr(json, "base_tf");
-      generatedText = JsonStr(json, "generated_utc");
-      barText = JsonStr(json, "bar_utc");
-      longText = JsonStr(json, "p_long");
-      shortText = JsonStr(json, "p_short");
-      longThresholdText = JsonStr(json, "thr_long");
-      shortThresholdText = JsonStr(json, "thr_short");
-   }
-   else
-   {
-      int h = FileOpen(DataFile("ai.csv"), FILE_READ | FILE_TXT | FILE_ANSI | FILE_SHARE_READ);
-      if(h == INVALID_HANDLE) { note = "AI gate: no model file (is rr13_learn.py live running?)"; return false; }
-      string line = FileReadString(h);
-      FileClose(h);
-      string p[];
-      if(StringSplit(line, ',', p) != 9) { note = "AI gate: incompatible score file; update Python scorer"; return false; }
-      version = p[0]; scoreSymbol = p[1]; baseTf = p[2];
-      generatedText = p[3]; barText = p[4];
-      longText = p[5]; shortText = p[6]; longThresholdText = p[7]; shortThresholdText = p[8];
-   }
-   if(version != "RR13AI1") { note = "AI gate: incompatible score protocol"; return false; }
-   if(scoreSymbol != expectedSymbol) { note = "AI gate: score symbol mismatch"; return false; }
-   if(baseTf != TFName(AIBaseTF)) { note = "AI gate: score timeframe mismatch"; return false; }
+    if(ScoreAPIUrl == "") { note = "SMC gate: Ubuntu score URL is missing"; return false; }
+    if(ScoreAPIToken == "") { note = "SMC gate: Ubuntu score token is missing"; return false; }
+    string url = ScoreAPIUrl + (StringFind(ScoreAPIUrl, "?") >= 0 ? "&" : "?")
+               + "symbol=" + expectedSymbol + "&base_tf=M15";
+    string headers = "Authorization: Bearer " + ScoreAPIToken + "\r\nAccept: application/json\r\n";
+    char requestData[];
+    char response[];
+    string responseHeaders;
+    ResetLastError();
+    int status = WebRequest("GET", url, headers, 5000, requestData, response, responseHeaders);
+    if(status != 200)
+    {
+       note = StringFormat("SMC gate: Ubuntu score unavailable (HTTP %d, error %d)", status, GetLastError());
+       return false;
+    }
+    string json = CharArrayToString(response, 0, -1, CP_UTF8);
+    string version = JsonStr(json, "version");
+    string scoreSymbol = JsonStr(json, "symbol");
+    string baseTf = JsonStr(json, "base_tf");
+    string generatedText = JsonStr(json, "generated_utc");
+    string barText = JsonStr(json, "bar_utc");
+    string longText = JsonStr(json, "p_long");
+    string shortText = JsonStr(json, "p_short");
+    string longThresholdText = JsonStr(json, "thr_long");
+    string shortThresholdText = JsonStr(json, "thr_short");
+    if(version != "RR13AI1") { note = "SMC gate: incompatible Ubuntu validation protocol"; return false; }
+    if(scoreSymbol != expectedSymbol) { note = "SMC gate: score symbol mismatch"; return false; }
+    if(baseTf != "M15") { note = "SMC gate: score timeframe mismatch"; return false; }
    datetime nowUtc = TimeGMT();
    datetime generated = (datetime)StringToInteger(generatedText);
    datetime barTime = (datetime)StringToInteger(barText);
-   long maxAge = (long)AIMaxAgeBars * PeriodSeconds(AIBaseTF);
+    long maxAge = (long)AIMaxAgeBars * PeriodSeconds(PERIOD_M15);
    long generatedAge = (long)nowUtc - (long)generated;
    long barAge = (long)nowUtc - (long)barTime;
    if(generated <= 0 || barTime <= 0 || generatedAge < -60 || generatedAge > maxAge || barAge < 0 || barAge > maxAge)
-   { note = "AI gate: model output is stale or clock is out of sync"; return false; }
+    { note = "SMC gate: Ubuntu validation is stale or clock is out of sync"; return false; }
    double pLong = StringToDouble(longText);
    double pShort = StringToDouble(shortText);
    double tLong = StringToDouble(longThresholdText);
    double tShort = StringToDouble(shortThresholdText);
    if(pLong < 0 || pLong > 1 || pShort < 0 || pShort > 1 || tLong < 0 || tLong > 1 || tShort < 0 || tShort > 1)
-   { note = "AI gate: invalid score values"; return false; }
+    { note = "SMC gate: invalid Ubuntu validation values"; return false; }
    double prob = isBuy ? pLong : pShort;
    double thr  = (AIThresholdOverride > 0) ? AIThresholdOverride : (isBuy ? tLong : tShort);
-   if(thr <= 0) { note = "AI gate: model found no edge for this direction"; return false; }
-   note = StringFormat("AI p=%.2f need %.2f", prob, thr);
+    if(thr <= 0) { note = "SMC gate: Ubuntu validation has not approved this direction"; return false; }
+    note = StringFormat("SMC validation %.0f%%, threshold %.0f%%", 100*prob, 100*thr);
    return prob >= thr;
 }
 
@@ -1211,12 +1193,9 @@ string StatusText()
    int openN;
    double floating = FloatingPL(openN);
    string why = BlockReason();
-   string strats = "";
-   for(int k = 0; k < NSTRAT; k++) if(S_strat[k]) strats += (strats == "" ? "" : ", ") + g_name[k];
-   if(strats == "") strats = "none";
-   return StringFormat("RR13 | %s | Trading: %s\nState: %s\nStrategies: %s\nRisk: %.1f%% | Session filter: %s | News filter: %s | AI gate: %s\nOpen trades: %d | Floating P/L: %.2f %s\nBalance: %.2f | Equity: %.2f",
-                       _Symbol, g_trading ? "ON" : "OFF", why == "" ? "Watching for signals" : why, strats,
-                       S_risk, OnOff(S_sess), OnOff(S_news), OnOff(S_aiGate), openN, floating, AccountInfoString(ACCOUNT_CURRENCY),
+    return StringFormat("RR13 | %s | Trading: %s\nMode: SMC M15 limit orders\nState: %s\nRisk: %.1f%% | Session filter: %s | News filter: %s | Ubuntu validation: %s\nOpen trades: %d | Floating P/L: %.2f %s\nBalance: %.2f | Equity: %.2f",
+                        _Symbol, g_trading ? "ON" : "OFF", why == "" ? "Watching for signals" : why,
+                        S_risk, OnOff(S_sess), OnOff(S_news), OnOff(S_aiGate), openN, floating, AccountInfoString(ACCOUNT_CURRENCY),
                        AccountInfoDouble(ACCOUNT_BALANCE), AccountInfoDouble(ACCOUNT_EQUITY));
 }
 
@@ -1281,10 +1260,10 @@ string BuildHtml()
    string pf = st.grossLoss > 0 ? DoubleToString(st.grossWin / st.grossLoss, 2) : "-";
    string maxT = MaxTradesPerDay > 0 ? IntegerToString(MaxTradesPerDay) : "&infin;";
 
-   string chips = "";
-   for(int k = 0; k < NSTRAT; k++) chips += Chip(g_name[k], S_strat[k]);
-   chips += Chip("Session filter", S_sess) + Chip("London", S_lon) + Chip("New York", S_ny)
-          + Chip("News filter", S_news) + Chip("AI gate", S_aiGate) + Chip("Breakeven", S_be) + Chip("Trailing", S_trail)
+    string chips = Chip("SMC", S_strat[0]) + Chip("M15", true) + Chip("Limit entry", S_smcLimit)
+           + Chip("Ubuntu validation", S_aiGate)
+           + Chip("Session filter", S_sess) + Chip("London", S_lon) + Chip("New York", S_ny)
+           + Chip("News filter", S_news) + Chip("Breakeven", S_be) + Chip("Trailing", S_trail)
           + "<span class='chip'>Risk " + DoubleToString(S_risk, 1) + "%</span>";
 
    string openRows = "";
@@ -1311,8 +1290,8 @@ string BuildHtml()
 
    zone += PendingText();
 
-   string srows = "", opts = "<option value='all'>All strategies</option>";
-   for(int k = 0; k < NSTRAT; k++)
+    string srows = "", opts = "<option value='all'>All SMC trades</option>";
+    for(int k = 0; k < 1; k++)
    {
       double swr = st.sTotal[k] > 0 ? 100.0 * st.sWins[k] / st.sTotal[k] : 0;
       srows += "<tr><td>" + g_name[k] + "</td><td>" + (S_strat[k] ? "<span class='pos'>ON</span>" : "<span class='muted'>off</span>")
@@ -1334,18 +1313,6 @@ string BuildHtml()
       }
       if(newsRows == "") newsRows = "<tr><td colspan='3' class='muted'>No high-impact news in the next 24h</td></tr>";
    }
-
-   double splm;
-   double spct  = ScalpProgress(splm);
-   double sfill = S_scalpTarget > 0 ? MathMax(0, MathMin(100, spct / S_scalpTarget * 100)) : 0;
-   string swhy  = ScalpBlockReason();
-   string scalpPanel = "<div class='panel'><h2>Scalper &middot; " + TFName(S_scalpTF) + "</h2>"
-      + "<p>" + PeriodName(S_scalpPeriod) + " target +" + DoubleToString(S_scalpTarget, 0) + "%: <b class='"
-      + (spct >= 0 ? "pos" : "neg") + "'>" + DoubleToString(spct, 2) + "%</b> (" + DoubleToString(splm, 2) + " " + cur + ")</p>"
-      + "<div class='bar'><i style='width:" + DoubleToString(sfill, 1) + "%'></i></div>"
-      + "<p class='muted'>Status: " + HtmlEsc(swhy == "" ? "Active" : swhy) + " &middot; scalps today " + IntegerToString(todayS)
-      + " / " + IntegerToString(ScalpMaxTradesDay) + " &middot; open " + IntegerToString(OpenScalps()) + " / "
-      + IntegerToString(ScalpMaxOpen) + " &middot; risk " + DoubleToString(S_scalpRisk, 2) + "%</p></div>";
 
    string eqData = "";
    for(int i = 0; i < ArraySize(curve); i++) eqData += (i > 0 ? "," : "") + DoubleToString(curve[i], 2);
@@ -1407,20 +1374,20 @@ string BuildHtml()
     + Card("Equity", DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + " " + cur, "")
     + Card("Today P/L (closed)", DoubleToString(todayPL, 2), todayPL >= 0 ? "pos" : "neg")
     + Card("Floating P/L", DoubleToString(floating, 2), floating >= 0 ? "pos" : "neg")
-    + Card("Trades today", IntegerToString(todayN) + " / " + maxT + " <span class='muted'>+" + IntegerToString(todayS) + " scalps</span>", "")
+     + Card("Trades today", IntegerToString(todayN) + " / " + maxT, "")
     + Card("Win rate", DoubleToString(wr, 1) + "%", "")
     + Card("Net profit", DoubleToString(st.net, 2), st.net >= 0 ? "pos" : "neg")
     + Card("Profit factor", pf, "")
     + "</div><div class='panel'><h2>Equity curve (closed trades)</h2>" + CurveSvg(curve) + "</div>"
     + "<div class='panel'><h2>Open trades</h2><div class='tbl'><table><tr><th>Strategy</th><th>Side</th><th>Lots</th><th>Entry</th><th>SL</th><th>TP</th><th>P/L</th></tr>"
     + openRows + "</table></div></div>"
-    + scalpPanel + "<div class='panel'><h2>SMC zone</h2>" + zone + "</div></div>"
+     + "<div class='panel'><h2>SMC zone &amp; pending limit</h2>" + zone + "</div></div>"
 
     + "<div class='tab' id='tr'><div class='panel'><h2>Closed trades</h2><select id='fs'>" + opts + "</select>"
     + "<div class='tbl'><table id='tt'><thead><tr><th>Closed</th><th>Strategy</th><th>Side</th><th>Lots</th><th>Exit</th><th>Reason</th><th>P/L</th></tr></thead><tbody>"
     + recent + "</tbody></table></div><p class='muted'>Tap a column header to sort.</p></div></div>"
 
-    + "<div class='tab' id='st'><div class='panel'><h2>Performance by strategy</h2><div class='tbl'><table>"
+     + "<div class='tab' id='st'><div class='panel'><h2>SMC trade statistics</h2><div class='tbl'><table>"
     + "<tr><th>Strategy</th><th>Status</th><th>Trades</th><th>Win rate</th><th>Net</th></tr>" + srows
     + "</table></div></div></div>"
 
@@ -1559,10 +1526,9 @@ string MenuKeyboard(const string m)
    string rows;
    if(m == "strat")
    {
-      rows = "";
-      for(int k = 0; k < NMAIN; k++) rows += "[" + Btn(Tick(S_strat[k]) + g_name[k], "t:" + g_code[k]) + "],";
-      rows += "[" + Btn(Tick(S_smcLimit) + "SMC limit entry", "t:smclim") + "],";
-      rows += "[" + Btn(Tick(S_aiGate) + "AI gate (learned model)", "t:ai") + "],";
+      rows = "[" + Btn(Tick(S_strat[0]) + "SMC structure (M15)", "t:smc") + "],"
+           + "[" + Btn(Tick(S_smcLimit) + "Order-block limit entry", "t:smclim") + "],"
+           + "[" + Btn(Tick(S_aiGate) + "Ubuntu validation gate", "t:ai") + "],";
       rows += BackRow();
    }
    else if(m == "filt")
@@ -1581,20 +1547,7 @@ string MenuKeyboard(const string m)
            + Btn(Tick(MathAbs(S_risk - 1.0) < 0.01) + "1%", "r:1") + ","
            + Btn(Tick(MathAbs(S_risk - 2.0) < 0.01) + "2%", "r:2") + "]," + BackRow();
    }
-   else if(m == "scalp")
-   {
-      rows = "[" + Btn(Tick(S_strat[4]) + "Scalper " + (S_strat[4] ? "ON" : "OFF"), "t:scalp") + "],"
-           + "[" + Btn(Tick(S_scalpTF == PERIOD_M1) + "M1", "sf:1") + "," + Btn(Tick(S_scalpTF == PERIOD_M5) + "M5", "sf:5") + ","
-           + Btn(Tick(S_scalpTF == PERIOD_M15) + "M15", "sf:15") + "],"
-           + "[" + Btn(Tick(MathAbs(S_scalpTarget - 5) < 0.01) + "+5%", "sg:5") + "," + Btn(Tick(MathAbs(S_scalpTarget - 10) < 0.01) + "+10%", "sg:10") + ","
-           + Btn(Tick(MathAbs(S_scalpTarget - 20) < 0.01) + "+20%", "sg:20") + "],"
-           + "[" + Btn(Tick(S_scalpPeriod == 0) + "Daily", "sp:0") + "," + Btn(Tick(S_scalpPeriod == 1) + "Weekly", "sp:1") + ","
-           + Btn(Tick(S_scalpPeriod == 2) + "Monthly", "sp:2") + "],"
-           + "[" + Btn(Tick(MathAbs(S_scalpRisk - 0.25) < 0.01) + "0.25%", "sr:0.25") + "," + Btn(Tick(MathAbs(S_scalpRisk - 0.5) < 0.01) + "0.5%", "sr:0.5") + ","
-           + Btn(Tick(MathAbs(S_scalpRisk - 1.0) < 0.01) + "1%", "sr:1") + "],"
-           + "[" + Btn("\\ud83d\\udd04 Refresh", "m:scalp") + "]," + BackRow();
-   }
-   else if(m == "stats")
+    else if(m == "stats")
    {
       rows = "[" + Btn("\\ud83d\\udd04 Refresh", "m:stats") + "," + Btn("\\ud83c\\udf10 Dashboard", "dash") + "]," + BackRow();
    }
@@ -1602,8 +1555,7 @@ string MenuKeyboard(const string m)
    {
       rows = "[" + Btn("\\u25b6\\ufe0f Start", "start") + "," + Btn("\\u23f8\\ufe0f Stop", "stop") + "],"
            + "[" + Btn("\\u274c Exit all", "exit") + "," + Btn("\\ud83d\\udd04 Refresh", "m:main") + "],"
-           + "[" + Btn("\\u26a1 Scalper", "m:scalp") + "],"
-           + "[" + Btn("\\ud83e\\udde0 Strategies", "m:strat") + "," + Btn("\\ud83d\\udd52 Sessions & news", "m:filt") + "],"
+            + "[" + Btn("\\ud83e\\udde0 SMC mode", "m:strat") + "," + Btn("\\ud83d\\udd52 Sessions & news", "m:filt") + "],"
            + "[" + Btn("\\ud83d\\udee1\\ufe0f Trade mgmt", "m:mgmt") + "," + Btn("\\ud83d\\udcb0 Risk", "m:risk") + "],"
            + "[" + Btn("\\ud83d\\udcca Stats", "m:stats") + "," + Btn("\\ud83c\\udf10 Dashboard", "dash") + "]";
       if(DashboardURL != "") rows += ",[" + UrlBtn("\\ud83d\\udd17 Open live dashboard", DashboardURL) + "]";
@@ -1613,12 +1565,13 @@ string MenuKeyboard(const string m)
 
 string MenuText(const string m)
 {
-   if(m == "strat")
-      return "STRATEGIES (tap to toggle)\nSeveral can be on. If more than one fires on the same bar, priority is: SMC > London Breakout > Trend Pullback > EMA Cross.\n\n"
-           + "SMC: break of structure, then entry on the order-block retest (market). With SMC limit entry on, it rests a limit order at the block instead.\n"
-           + "London Breakout: trades the break of the Asian range at London open.\n"
-           + "Trend Pullback: buys dips in an EMA200 uptrend (RSI), sells rallies in a downtrend.\n"
-           + "EMA Cross: fast/slow EMA crossover.\n\nAI gate: when on, a trade is only taken if the model trained by rr13_learn.py (history across all timeframes) approves that direction. It blocks everything if the model is missing, stale or found no edge.";
+    if(m == "strat")
+       return "RR13 ACTIVE MODE\n\n"
+            + "Strategy: Smart Money Concepts (SMC) only.\n"
+            + "Timeframe: fixed M15 for chart learning, validation and order setup.\n"
+            + "Entry: limit order at the selected order-block edge.\n"
+            + "Approval: Ubuntu must return a fresh passing validation for the symbol and direction.\n"
+            + "If history, approval, risk checks, or the API is unavailable, no new SMC order is placed.";
    if(m == "filt")
    {
       MqlDateTime g;
@@ -1638,19 +1591,7 @@ string MenuText(const string m)
       return StringFormat("RISK PER TRADE\nCurrently %.1f%% of balance (%.2f %s per trade).\nDaily loss limit: %.1f%% | Max trades/day: %d",
                           S_risk, AccountInfoDouble(ACCOUNT_BALANCE) * S_risk / 100.0, AccountInfoString(ACCOUNT_CURRENCY),
                           DailyLossPercent, MaxTradesPerDay);
-   if(m == "scalp")
-   {
-      double plm;
-      double pct = ScalpProgress(plm);
-      double pl; int n, ns;
-      GetTodayStats(pl, n, ns);
-      string why = ScalpBlockReason();
-      return StringFormat("SCALPER %s (trend: %s EMA%d)\nStatus: %s\nTarget: +%.0f%% %s | Progress: %+.2f%% (%.2f %s)\nScalps today: %d/%d | Open: %d/%d | Risk per scalp: %.2f%%\n\nRows: on/off, timeframe, profit target, target period, risk per scalp.\nLogic: trades only with the %s trend; enters when price pulls back to EMA%d and closes back past EMA%d. TP = %.1fx SL. New scalps pause once the target is hit.",
-                          TFName(S_scalpTF), TFName(ScalpTrendTF), ScalpTrendEMA, why == "" ? "Active" : why,
-                          S_scalpTarget, PeriodName(S_scalpPeriod), pct, plm, AccountInfoString(ACCOUNT_CURRENCY),
-                          ns, ScalpMaxTradesDay, OpenScalps(), ScalpMaxOpen, S_scalpRisk,
-                          TFName(ScalpTrendTF), ScalpSlowEMA, ScalpFastEMA, ScalpRR);
-   }
+    if(m == "scalp") return "This version uses SMC M15 limit orders only. Scalper controls are not available.";
    if(m == "stats") return StatsText();
    return StatusText();
 }
@@ -1698,7 +1639,7 @@ void HandleCommand(long chatId, long msgId, const string cmd)
       menu = "main";
       for(int i = 0; i < NSTRAT; i++)
          if(i == 0 && k == g_code[i]) { S_strat[i] = true; SaveB(g_code[i], true); menu = "strat"; }
-      if(k == "scalp") menu = "scalp";
+       if(k == "scalp") { menu = "strat"; note = "This version uses SMC M15 limit orders only."; }
       if(k == "ai") { S_aiGate = true; SaveB("ai", true); menu = "strat"; }
       if(k == "smclim") { S_smcLimit = true; SaveB("smclim", true); menu = "strat"; }
       if(k == "sess")  { S_sess  = !S_sess;  SaveB("sess",  S_sess);  menu = "filt"; }

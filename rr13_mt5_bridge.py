@@ -8,13 +8,13 @@ import os
 import ssl
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
 
 import MetaTrader5 as mt5
 
-TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+TIMEFRAMES = ("M15",)
 STRATEGIES = {"smc": "SMC", "lb": "London Breakout", "tpb": "Trend Pullback",
               "ema": "EMA Cross", "scalp": "Scalper"}
 BATCH_SIZE = 5000
@@ -44,36 +44,13 @@ def fetch_selection(url, token):
     return sorted({s for s in symbols if isinstance(s, str) and s})
 
 
-def symbols_for(args):
-    if args.symbols:
-        return [s.strip() for s in args.symbols.split(",") if s.strip()]
-    if args.follow_charts:
-        try:
-            return fetch_selection(args.selection_url, args.feed_token)
-        except Exception as exc:
-            print(f"Chart registrations not ready; waiting: {exc}")
-            return []
-    if args.follow_selection:
-        try:
-            selected = fetch_selection(args.selection_url, args.feed_token)
-            if selected:
-                return selected
-        except Exception as exc:
-            print(f"Pair selection not ready; using initial symbol discovery: {exc}")
-    if not args.all_forex and os.path.isfile(args.selection_file):
-        with open(args.selection_file, encoding="utf-8") as f:
-            selected = json.load(f).get("selected_symbols", [])
-        if selected:
-            return sorted(set(selected))
-    if not args.all_forex:
-        raise SystemExit("Set --symbols, provide a selection file, or use --all-forex for first screening.")
-    available = mt5.symbols_get()
-    if available is None:
-        raise SystemExit(f"Could not list MT5 symbols: {mt5.last_error()}")
-    return sorted({s.name for s in available
-                   if "Forex" in getattr(s, "path", "")
-                   and getattr(s, "currency_base", "") and getattr(s, "currency_profit", "")
-                   and s.currency_base != s.currency_profit})
+def active_chart_symbols(url, token):
+    """Only sync M15 symbols whose RR13 EA chart is currently registered."""
+    try:
+        return fetch_selection(url, token)
+    except Exception as exc:
+        print(f"Chart registrations not ready; waiting: {exc}")
+        return []
 
 
 def send_bar_batch(url, token, symbol, tf, batch):
@@ -93,8 +70,9 @@ def backfill(symbols, url, token, history_bars, history_years, last_bar, timefra
             continue
         for tf in timeframes:
             timeframe = getattr(mt5, "TIMEFRAME_" + tf)
-            if history_bars > 0 or tf == "M15" and timeframes == ("M15",):
-                # The attached-chart workflow needs a fixed five-year M15 span.
+            if history_bars > 0 or tf == "M15":
+                # The default request is five years, but callers can choose any
+                # history span and MT5 may return less based on local coverage.
                 # Request small position ranges: some terminals reject very
                 # large single count requests as invalid parameters. Position 1
                 # starts at the most recent completed bar, so reverse the chunks
@@ -129,19 +107,7 @@ def backfill(symbols, url, token, history_bars, history_years, last_bar, timefra
                     print(f"Upload failed {symbol} {tf}: {exc}")
                 continue
             else:
-                end = datetime.now(timezone.utc)
-                start = end - timedelta(days=round(history_years * 365.25))
-                rates = mt5.copy_rates_range(symbol, timeframe, start, end)
-            if rates is None or len(rates) == 0:
-                print(f"Skip history {symbol} {tf}: {mt5.last_error()}")
-                continue
-            try:
-                for start in range(0, len(rates), BATCH_SIZE):
-                    send_bar_batch(url, token, symbol, tf, rates[start:start + BATCH_SIZE])
-                last_bar[(symbol, tf)] = int(rates[-1]["time"])
-                print(f"Loaded {symbol} {tf}: {len(rates)} closed bars")
-            except Exception as exc:
-                print(f"Upload failed {symbol} {tf}: {exc}")
+                print(f"Skip unsupported history timeframe {tf}; this bridge only syncs M15.")
 
 
 def sync_new_bars(symbols, url, token, last_bar, timeframes=TIMEFRAMES):
@@ -251,18 +217,15 @@ def sync_trades(args, sent):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--terminal", default="", help="optional path to terminal64.exe")
-    p.add_argument("--symbols", default="", help="comma-separated broker symbols")
-    p.add_argument("--all-forex", action="store_true", help="sync every broker Forex symbol")
-    p.add_argument("--follow-charts", action="store_true", help="sync only symbols with a recently attached RR13 EA chart")
-    p.add_argument("--selection-file", default="rr13_pair_selection.json")
-    p.add_argument("--follow-selection", action="store_true", help="read the protected active pair list from Ubuntu")
+    p.add_argument("--follow-charts", action="store_true", required=True,
+                   help="required: sync only symbols with a recently attached RR13 EA chart")
     p.add_argument("--history-bars", type=int, default=0, help="fixed history count; 0 downloads --history-years")
     p.add_argument("--history-years", type=float, default=5.0, help="backfill this many years for each selected timeframe")
     p.add_argument("--feed-url", default=os.environ.get("RR13_FEED_URL", ""), help="Ubuntu /api/bars URL")
     p.add_argument("--feed-token", default=os.environ.get("RR13_FEED_TOKEN", ""))
     p.add_argument("--feed-ca", default=os.environ.get("RR13_FEED_CA", ""), help="CA certificate file for the Ubuntu feed TLS endpoint")
     p.add_argument("--selection-url", default=os.environ.get("RR13_SELECTION_URL", ""), help="Ubuntu /api/selection URL")
-    p.add_argument("--selection-refresh", type=int, default=300, help="seconds between active pair list checks")
+    p.add_argument("--selection-refresh", type=int, default=30, help="seconds between attached-chart list checks")
     p.add_argument("--trades-url", default=os.environ.get("RR13_TRADES_URL", ""), help="Ubuntu /api/trades URL")
     p.add_argument("--trade-token", default=os.environ.get("RR13_TRADE_TOKEN", ""))
     p.add_argument("--magic", type=int, default=130013)
@@ -273,9 +236,7 @@ def main():
     FEED_SSL_CONTEXT = ssl.create_default_context(cafile=args.feed_ca) if args.feed_ca else None
     if not args.feed_url or not args.feed_token:
         p.error("--feed-url and RR13_FEED_TOKEN are required")
-    if args.follow_charts and (args.all_forex or args.symbols):
-        p.error("--follow-charts cannot be combined with --all-forex or --symbols")
-    if (args.follow_selection or args.follow_charts) and not args.selection_url:
+    if not args.selection_url:
         args.selection_url = args.feed_url.rsplit("/", 1)[0] + "/selection"
     # The MetaTrader5 package uses its auto-discovery mode when initialize() is
     # called without arguments. Passing path=None through the keyword can be
@@ -283,22 +244,20 @@ def main():
     initialized = mt5.initialize(path=args.terminal) if args.terminal else mt5.initialize()
     if not initialized:
         sys.exit(f"MT5 initialize failed: {mt5.last_error()} (run this on the Windows terminal host)")
-    symbols = symbols_for(args)
-    if not symbols and not args.follow_charts:
-        sys.exit("No symbols selected")
-    timeframes = ("M15",) if args.follow_charts else TIMEFRAMES
+    symbols = active_chart_symbols(args.selection_url, args.feed_token)
+    timeframes = TIMEFRAMES
     print(f"Bridge connected to MT5; chart symbols={len(symbols)}, timeframes={','.join(timeframes)}.")
     last_bar, sent = {}, {}
     backfilled = set()
     if symbols:
         backfill(symbols, args.feed_url, args.feed_token, args.history_bars, args.history_years, last_bar, timeframes)
         backfilled.update(symbols)
-    elif args.follow_charts:
-        print("Waiting for an RR13 EA to attach to a chart...")
+    else:
+        print("Waiting for an RR13 EA to attach to an M15 chart...")
     last_selection_check = time.monotonic()
     try:
         while True:
-            if (args.follow_selection or args.follow_charts) and time.monotonic() - last_selection_check >= max(30, args.selection_refresh):
+            if time.monotonic() - last_selection_check >= max(10, args.selection_refresh):
                 last_selection_check = time.monotonic()
                 try:
                     selected = fetch_selection(args.selection_url, args.feed_token)
@@ -311,7 +270,7 @@ def main():
                         symbols = selected
                         print(f"Active chart list updated; syncing {len(symbols)} attached chart symbol(s).")
                 except Exception as exc:
-                    print(f"Pair selection refresh failed; keeping {len(symbols)} current pair(s): {exc}")
+                    print(f"Chart list refresh failed; keeping {len(symbols)} current symbol(s): {exc}")
             if symbols:
                 sync_new_bars(symbols, args.feed_url, args.feed_token, last_bar, timeframes)
                 sync_trades(args, sent)

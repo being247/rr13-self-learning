@@ -1,4 +1,4 @@
-# RR13 two VPS setup (fixed M15)
+# RR13 two VPS setup · M15 SMC
 
 RR13 is split across two machines. The Windows VPS runs MetaTrader 5, the EA, and the Python bridge. Ubuntu stores history, trains and validates the SMC setup, hosts the APIs, and serves the website. The EA is the only order executor. The bridge follows only symbols with an attached RR13 EA chart; no all-pairs scan is used.
 
