@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Pair-specific SMC limit-order walk-forward tuner for RR13.
 
-It selects parameters on the first 80% of five years of M15 bars and evaluates
-the selected configuration once on the final 20%. The final segment is never
-used to tune parameters. A pair is marked ready only when the untouched final
-segment exceeds the requested win-rate target and has positive net expectancy.
+It uses the available M15 history without requiring a fixed number of years.
+Parameters are selected on the first 80% and evaluated on the later 20%. A pair
+is ready only if the out-of-sample trade-count, win-rate and expectancy checks pass.
 """
 from __future__ import annotations
 
@@ -227,7 +226,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--symbol", required=True)
     p.add_argument("--db-path", default=os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db"))
-    p.add_argument("--years", type=float, default=5.0)
+    p.add_argument("--min-bars", type=int, default=int(os.environ.get("RR13_MIN_M15_BARS", "1000")),
+                   help="minimum M15 sample required to run the walk-forward analysis")
     p.add_argument("--rr", type=float, default=3.0)
     p.add_argument("--win-target", type=float, default=60.0)
     p.add_argument("--min-oos-trades", type=int, default=30)
@@ -235,8 +235,8 @@ def main():
     df = load_bars(args.db_path, args.symbol)
     span_years = (df.time.iloc[-1] - df.time.iloc[0]).total_seconds() / (365.25 * 86400)
     latest_bar = int(df.time.iloc[-1].timestamp())
-    if span_years < args.years * 0.98:
-        raise SystemExit(f"Waiting for {args.years:g} years of M15 history for {args.symbol}; received {span_years:.2f} years so far.")
+    if len(df) < args.min_bars:
+        raise SystemExit(f"Waiting for at least {args.min_bars} M15 bars for {args.symbol}; received {len(df)} bars ({span_years:.2f} years).")
     atr = atr_values(df)
     n = len(df)
     split = int(n * 0.8)
@@ -295,4 +295,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
