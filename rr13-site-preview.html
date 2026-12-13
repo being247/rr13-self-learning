@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="RR13 uses an attached-chart, fixed-M15 SMC workflow with five-year historical validation, risk controls, performance tracking, and a clear strategy manual.">
+  <meta name="description" content="RR13 uses an attached-chart, fixed-M15 SMC workflow with flexible historical validation, risk controls, performance tracking, and a clear strategy manual.">
   <title>RR13 | Strategy System</title>
   <style>
     :root {
@@ -345,14 +345,14 @@
       </section>
       <section class="section ai" id="ai">
         <div class="wrap">
-          <div class="section-head"><div><div class="label">Chart-specific M15 research</div><h2>Ubuntu studies the symbol attached in MT5.</h2></div><p>The Windows bridge sends five years of M15 bars for symbols with the RR13 EA attached. Ubuntu tests the SMC limit-order setup and publishes validated parameters. The EA alone can send orders.</p></div>
+          <div class="section-head"><div><div class="label">Chart-specific M15 research</div><h2>Ubuntu studies the symbol attached in MT5.</h2></div><p>The Windows bridge sends available M15 bars for symbols with the RR13 EA attached. Ubuntu analyzes the available sample, tests the SMC limit-order setup, and publishes parameters only when validation passes. The EA alone can send orders.</p></div>
           <div class="ai-grid">
             <article class="ai-card"><span class="step-num">01</span><h3>Load history</h3><p>Python reads broker OHLC bars across M1 through D1.</p></article>
             <article class="ai-card"><span class="step-num">02</span><h3>Train &amp; screen</h3><p>Walk-forward checks filter edges; version 2 can select up to 20 pairs.</p></article>
             <article class="ai-card"><span class="step-num">03</span><h3>Write scores</h3><p>Live mode writes probabilities and thresholds into the terminal's MQL5 Files folder.</p></article>
             <article class="ai-card"><span class="step-num">04</span><h3>Filter a signal</h3><p>EA checks direction, threshold, and age. Missing or stale files close the gate.</p></article>
           </div>
-          <div class="ai-note"><p><strong>Five years of M15 data are required.</strong> The 60% out-of-sample win-rate threshold is a gate, not a promise. Until history and validation pass, the approval gate stays closed.</p><a class="button button-gold" href="/manual.html">Read the strategy and setup manual ↗</a></div>
+          <div class="ai-note"><p><strong>History length is flexible.</strong> Analysis starts after a 1,000-bar warm-up; short samples may not meet the 60% out-of-sample win-rate, trade-count, and expectancy gates. A pass is not a promise.</p><a class="button button-gold" href="/manual.html">Read the strategy and setup manual ↗</a></div>
         </div>
       </section>
       <section class="section" id="testing">
@@ -405,4 +405,3 @@
   </script>
 </body>
 </html>
-
