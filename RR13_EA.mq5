@@ -3,7 +3,7 @@
 //| Attached-chart history registration, validated SMC limit orders,  |
 //| risk controls, Telegram status, and a local HTML dashboard.        |
 //+------------------------------------------------------------------+
-#property version   "3.40"
+#property version   "3.41"
 #property description "Multi-symbol SMC scanner with Ubuntu validation and account-wide portfolio risk controls."
 #include <Trade/Trade.mqh>
 
@@ -1850,6 +1850,14 @@ string KeysURL()
    if(u == "") u = "https://169-58-149-237.sslip.io/credentials.html";
    return u;
 }
+string BacktestsURL()
+{
+   string u = DashboardURL;
+   if(u == "") u = "https://169-58-149-237.sslip.io/performance.html";
+   int hash = StringFind(u, "#");
+   if(hash >= 0) u = StringSubstr(u, 0, hash);
+   return u + "#backtests";
+}
 string Tick(bool on) { return on ? "\\u2705 " : "\\u2b1c "; }
 string BackRow()     { return "[" + Btn("\\u2b05\\ufe0f Back", "m:main") + "]"; }
 
@@ -1893,7 +1901,7 @@ string MenuKeyboard(const string m)
             + "[" + Btn("\\ud83e\\udde0 SMC mode", "m:strat") + "," + Btn("\\ud83d\\udd52 Sessions & news", "m:filt") + "],"
            + "[" + Btn("\\ud83d\\udee1\\ufe0f Trade mgmt", "m:mgmt") + "," + Btn("\\ud83d\\udcb0 Risk", "m:risk") + "],"
            + "[" + Btn("\\ud83d\\udcca Stats", "m:stats") + "," + WebAppBtn("\\ud83c\\udf10 Dashboard", DashboardURL) + "],"
-           + "[" + WebAppBtn("\\ud83d\\udd11 API keys & URLs", KeysURL()) + "]";
+           + "[" + WebAppBtn("\\ud83d\\udcc8 Backtested Data", BacktestsURL()) + "," + WebAppBtn("\\ud83d\\udd11 API keys & URLs", KeysURL()) + "]";
    }
    return "{\"inline_keyboard\":[" + rows + "]}";
 }

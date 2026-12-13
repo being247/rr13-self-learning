@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import time
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -202,6 +203,80 @@ async def trades(request: Request, authorization: Annotated[str | None, Header()
     has_more = len(rows) > limit
     records = [json.loads(row["payload"]) for row in rows[:limit]]
     return {"trades": records, "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}
+
+
+@app.get("/api/backtests")
+def backtests(request: Request):
+    """Return private, persisted walk-forward SMC holdout runs and simulated trades."""
+    if not has_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to view backtested data")
+    try:
+        limit = min(100, max(1, int(request.query_params.get("limit", "20") or "20")))
+        offset = max(0, int(request.query_params.get("cursor", "0") or "0"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid backtest page")
+    symbol = request.query_params.get("symbol", "").strip()
+    timeframe = request.query_params.get("timeframe", "").upper()
+    if symbol and not SYMBOL_RE.fullmatch(symbol):
+        raise HTTPException(status_code=400, detail="Invalid symbol")
+    if timeframe and timeframe not in TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="Invalid timeframe")
+    where, params = ["status='completed'"], []
+    if symbol:
+        where.append("symbol=?")
+        params.append(symbol)
+    if timeframe:
+        where.append("timeframe=?")
+        params.append(timeframe)
+    clause = " AND ".join(where)
+    with connect() as db:
+        # Preserve the older latest-only reports so the page is useful before
+        # this release has completed its first full backtest cycle.
+        legacy_rows = db.execute(
+            "SELECT symbol,timeframe,metrics,trained_utc FROM rr13_smc_results_v2"
+        ).fetchall()
+        for row in legacy_rows:
+            key = hashlib.sha256(
+                f"{row['symbol']}|{row['timeframe']}|{row['trained_utc']}".encode()
+            ).hexdigest()
+            db.execute(
+                "INSERT INTO rr13_backtest_runs "
+                "(run_id,symbol,timeframe,dataset_source,dataset_version,segment,started_utc,completed_utc,metrics,status) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO NOTHING",
+                ("legacy-" + key, row["symbol"], row["timeframe"],
+                 "previous_saved_summary", "summary_only", "holdout_summary_only",
+                 int(row["trained_utc"]), int(row["trained_utc"]), row["metrics"], "completed"),
+            )
+        total_row = db.execute(f"SELECT COUNT(*) AS n FROM rr13_backtest_runs WHERE {clause}", params).fetchone()
+        rows = db.execute(
+            "SELECT run_id,symbol,timeframe,dataset_source,dataset_version,segment,started_utc,completed_utc,metrics,status "
+            f"FROM rr13_backtest_runs WHERE {clause} ORDER BY completed_utc DESC,run_id DESC LIMIT ? OFFSET ?",
+            [*params, limit + 1, offset],
+        ).fetchall()
+    has_more = len(rows) > limit
+    results = []
+    for row in rows[:limit]:
+        try:
+            metrics = json.loads(row["metrics"])
+        except (TypeError, json.JSONDecodeError):
+            metrics = {}
+        result = {
+            "run_id": row["run_id"], "symbol": row["symbol"], "timeframe": row["timeframe"],
+            "dataset_source": row["dataset_source"], "dataset_version": row["dataset_version"],
+            "segment": row["segment"], "started_utc": int(row["started_utc"]),
+            "completed_utc": int(row["completed_utc"] or row["started_utc"]),
+            "status": row["status"], "ready": bool(metrics.get("ready", False)),
+            "history_years": metrics.get("history_years"), "bars": metrics.get("bars"),
+            "analysis_mode": metrics.get("analysis_mode", "walk_forward"),
+            "config": metrics.get("config", {}), "oos": metrics.get("oos", {}),
+            "oos_long": metrics.get("oos_long", {}), "oos_short": metrics.get("oos_short", {}),
+            "trades": metrics.get("backtested_trades", []),
+            "summary_only": row["dataset_version"] == "summary_only",
+        }
+        result["trade_count_logged"] = len(result["trades"])
+        results.append(result)
+    return {"results": results, "total": int(total_row["n"]),
+            "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}
 
 
 @app.get("/api/public-performance")

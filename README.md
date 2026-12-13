@@ -11,6 +11,8 @@ RR13 is a multi-symbol SMC research and execution system. One MT5 EA instance sc
 - Dukascopy import and broker/external discrepancy quarantine tools are present. **No historical provider dataset has been imported into the Ubuntu database in this workspace.** BTC/ETH M1-M30 provider coverage and the Exness oil contract mapping require particular care; see `config/instruments.json`.
 - SQLite remains the local default. A PostgreSQL adapter and schema are present, but PostgreSQL operation has not been exercised against a running PostgreSQL server. Ubuntu deployment still uses the existing SQLite service configuration until that migration is verified.
 - Ubuntu chart-worker, feed, and site services were verified active on 2026-12-13. The broker-history set is incomplete for some registered symbols; verify each symbol/timeframe coverage and score readiness before allowing entries. EA compilation does not establish live broker execution, backtest profitability, or demo-forward readiness.
+- The private Telegram dashboard has a separate **Backtested Data** tab. Each new chronological holdout run is saved in `rr13_backtest_runs` with its dataset version, parameter set, aggregate metrics, and filled/closed simulated trades (signal/fill/exit times, entry/SL/TP, result in R). Older summaries are imported into that view automatically but do not contain individual historical trades. The session-protected API is `GET /api/backtests`.
+- Windows VPS input values and daily/weekly/monthly operating checks are documented in [`docs/system-maintenance.md`](docs/system-maintenance.md).
 
 ## Local development
 

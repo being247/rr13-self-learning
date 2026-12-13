@@ -15,6 +15,7 @@ import sqlite3
 import sys
 import time
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 from itertools import product
 
@@ -98,7 +99,8 @@ def bos_events(df: pd.DataFrame, atr: np.ndarray, swing_len: int, lookback: int)
 
 
 def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
-             start: int, end: int, rr: float, min_stop_points: float = 0.0):
+             start: int, end: int, rr: float, min_stop_points: float = 0.0,
+             record_trades: bool = False):
     """Conservative selected-timeframe simulation of an SMC limit order and SL/TP."""
     o = df.open.to_numpy(dtype=float)
     h = df.high.to_numpy(dtype=float)
@@ -108,8 +110,27 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
     pending = None
     position = None
     trades: list[float] = []
+    trade_log: list[dict] = []
     wins = 0
     i = start
+    def record_close(position: dict, index: int, outcome: float, hit_sl: bool):
+        if not record_trades:
+            return
+        filled_at = position.get("filled", position["born"])
+        trade_log.append({
+            "signal_time": int(df.time.iloc[position["born"]].timestamp()),
+            "opened_at": int(df.time.iloc[filled_at].timestamp()),
+            "closed_at": int(df.time.iloc[index].timestamp()),
+            "direction": "buy" if position["direction"] == 1 else "sell",
+            "entry_price": float(position["entry"]),
+            "stop_loss": float(position["sl"]),
+            "take_profit": float(position["tp"]),
+            "exit_price": float(position["sl"] if hit_sl else position["tp"]),
+            "outcome": "loss" if hit_sl else "win",
+            "outcome_r": float(outcome),
+            "close_reason": "stop_loss" if hit_sl else "take_profit",
+            "duration_bars": int(index - filled_at),
+        })
     while i < end:
         if position is not None:
             p = position
@@ -121,6 +142,7 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
                 if outcome > 0:
                     wins += 1
                 trades.append(outcome)
+                record_close(p, i, outcome, hit_sl)
                 position = None
             i += 1
             continue
@@ -136,6 +158,7 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
                 # stores historical spread in price units when the broker supplies it.
                 filled = (l[i] + spread[i] <= p["entry"]) if p["direction"] == 1 else (h[i] >= p["entry"])
                 if filled:
+                    p["filled"] = i
                     position = p
                     hit_sl = (l[i] <= p["sl"]) if p["direction"] == 1 else (h[i] + spread[i] >= p["sl"])
                     hit_tp = (h[i] >= p["tp"]) if p["direction"] == 1 else (l[i] + spread[i] <= p["tp"])
@@ -144,6 +167,7 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
                         if outcome > 0:
                             wins += 1
                         trades.append(outcome)
+                        record_close(p, i, outcome, hit_sl)
                         position = None
                     pending = None
 
@@ -163,10 +187,13 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
     rsum = float(sum(trades))
     gross_win = sum(x for x in trades if x > 0)
     gross_loss = abs(sum(x for x in trades if x < 0))
-    return {"trades": total, "wins": wins, "win_rate": 100.0 * wins / total if total else 0.0,
-            "mean_r": rsum / total if total else 0.0,
-            "profit_factor": gross_win / gross_loss if gross_loss else (999.0 if gross_win else 0.0),
-            "net_r": rsum}
+    result = {"trades": total, "wins": wins, "win_rate": 100.0 * wins / total if total else 0.0,
+              "mean_r": rsum / total if total else 0.0,
+              "profit_factor": gross_win / gross_loss if gross_loss else (999.0 if gross_win else 0.0),
+              "net_r": rsum}
+    if record_trades:
+        result["trade_log"] = trade_log
+    return result
 
 
 def simulate_direction(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
@@ -181,10 +208,11 @@ def parameter_grid():
                "buffer": buffer, "max_sl": max_sl}
 
 
-def save_result(db_path: str, symbol: str, timeframe: str, result: dict):
+def save_result(db_path: str, symbol: str, timeframe: str, result: dict, dataset_version: str):
     config = json.dumps(result["config"], separators=(",", ":"))
     metrics = json.dumps(result, separators=(",", ":"))
     now = int(time.time())
+    run_id = uuid.uuid4().hex
     with connect(db_path) as db:
         ensure_schema(db)
         db.execute("INSERT INTO rr13_smc_results_v2 VALUES(?,?,?,?,?,?,?) "
@@ -196,6 +224,13 @@ def save_result(db_path: str, symbol: str, timeframe: str, result: dict):
             db.execute("CREATE TABLE IF NOT EXISTS rr13_smc_results(symbol TEXT PRIMARY KEY,base_tf TEXT NOT NULL,config TEXT NOT NULL,metrics TEXT NOT NULL,ready INTEGER NOT NULL,latest_bar INTEGER NOT NULL,trained_utc INTEGER NOT NULL)")
             db.execute("INSERT INTO rr13_smc_results VALUES(?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
                        (symbol, timeframe, config, metrics, int(result["ready"]), result["latest_bar"], now))
+        db.execute(
+            "INSERT INTO rr13_backtest_runs "
+            "(run_id,symbol,timeframe,dataset_source,dataset_version,segment,started_utc,completed_utc,metrics,status) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (run_id, symbol, timeframe, "mt5_broker_bars", dataset_version,
+             "chronological_20pct_holdout", now, now, metrics, "completed"),
+        )
 
 
 def persist_structure_events(db_path: str, symbol: str, timeframe: str, df: pd.DataFrame):
@@ -279,6 +314,10 @@ def main():
     df = load_bars(args.db_path, args.symbol, args.timeframe)
     span_years = (df.time.iloc[-1] - df.time.iloc[0]).total_seconds() / (365.25 * 86400)
     latest_bar = int(df.time.iloc[-1].timestamp())
+    dataset_version = hashlib.sha256(
+        pd.util.hash_pandas_object(df[["time", "open", "high", "low", "close", "spread"]], index=True)
+        .values.tobytes()
+    ).hexdigest()
     if len(df) < min_bars:
         raise SystemExit(f"Waiting for at least {min_bars} {args.timeframe} bars for {args.symbol}; received {len(df)} bars ({span_years:.2f} years).")
     atr = atr_values(df)
@@ -307,7 +346,8 @@ def main():
         # never approve it for live execution, regardless of these metrics.
         config = {"swing_len": 3, "lookback": 120, "age": 30, "buffer": 0.2, "max_sl": 3.0}
         events = bos_events(df, atr, config["swing_len"], config["lookback"])
-        oos = simulate(df, atr, events, config, split, n - 1, args.rr)
+        oos = simulate(df, atr, events, config, split, n - 1, args.rr, record_trades=True)
+        backtested_trades = oos.pop("trade_log", [])
         long_oos = simulate_direction(df, atr, events, config, split, n - 1, args.rr, 1)
         short_oos = simulate_direction(df, atr, events, config, split, n - 1, args.rr, -1)
         result = {"symbol": args.symbol, "base_tf": args.timeframe, "ready": False,
@@ -315,8 +355,8 @@ def main():
                   "oos": oos, "oos_long": long_oos, "oos_short": short_oos,
                   "training_candidates": 0, "analysis_mode": "default_config_descriptive_only",
                   "history_years": round(span_years, 3), "bars": n, "latest_bar": latest_bar,
-                  "structure_analysis": structure_report}
-        save_result(args.db_path, args.symbol, args.timeframe, result)
+                  "structure_analysis": structure_report, "backtested_trades": backtested_trades}
+        save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version)
         publish_score(result)
         print(f"{args.symbol}: no stable training configuration; default-config holdout is descriptive only and the score gate remains closed.")
         print(json.dumps(result, indent=2))
@@ -324,7 +364,8 @@ def main():
     candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     _, _, _, config, events, training = candidates[0]
     # The final 20% is evaluated once and never participates in parameter choice.
-    oos = simulate(df, atr, events, config, split, n - 1, args.rr)
+    oos = simulate(df, atr, events, config, split, n - 1, args.rr, record_trades=True)
+    backtested_trades = oos.pop("trade_log", [])
     # This current SMC signal generator is symmetric; hold readiness per side only
     # after direction-specific outcomes meet the full OOS threshold.
     # Detailed direction statistics are calculated in simulate_dir below.
@@ -343,8 +384,9 @@ def main():
               "training_folds": training, "training_candidates": len(candidates),
               "history_years": round(span_years, 3), "latest_bar": latest_bar,
               "structure_analysis": structure_report,
-              "win_target": args.win_target, "rr": args.rr}
-    save_result(args.db_path, args.symbol, args.timeframe, result)
+              "win_target": args.win_target, "rr": args.rr,
+              "backtested_trades": backtested_trades}
+    save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version)
     publish_score(result)
     print(json.dumps(result, indent=2))
 
