@@ -39,6 +39,42 @@ def load_bars(db_path: str, symbol: str, timeframe: str) -> pd.DataFrame:
     return df.drop_duplicates("time").sort_values("time").reset_index(drop=True)
 
 
+def load_external_bars(db_path: str, provider: str, symbol: str, timeframe: str):
+    """Load one quarantined provider series, joining bid/ask to estimate spread."""
+    with connect(db_path, readonly=True) as db:
+        instruments = db.execute(
+            "SELECT DISTINCT instrument FROM rr13_external_bars "
+            "WHERE provider=? AND mapped_symbol=? AND timeframe=? AND price_side='bid'",
+            (provider, symbol, timeframe),
+        ).fetchall()
+        if not instruments:
+            raise ValueError(f"No {provider} {timeframe} reference bars found for {symbol}")
+        if len(instruments) != 1:
+            raise ValueError(f"Multiple {provider} instruments map to {symbol}; select one explicitly")
+        instrument = str(instruments[0][0])
+        version_row = db.execute(
+            "SELECT MAX(data_version) FROM rr13_external_bars "
+            "WHERE provider=? AND instrument=? AND mapped_symbol=? AND timeframe=? AND price_side='bid'",
+            (provider, instrument, symbol, timeframe),
+        ).fetchone()
+        version = str(version_row[0])
+        rows = db.execute(
+            "SELECT b.time,b.open,b.high,b.low,b.close,MAX(0,COALESCE(a.close-b.close,0)) AS spread "
+            "FROM rr13_external_bars b LEFT JOIN rr13_external_bars a "
+            "ON a.provider=b.provider AND a.instrument=b.instrument AND a.mapped_symbol=b.mapped_symbol "
+            "AND a.timeframe=b.timeframe AND a.time=b.time AND a.data_version=b.data_version "
+            "AND a.price_side='ask' "
+            "WHERE b.provider=? AND b.instrument=? AND b.mapped_symbol=? AND b.timeframe=? "
+            "AND b.price_side='bid' AND b.data_version=? ORDER BY b.time",
+            (provider, instrument, symbol, timeframe, version),
+        ).fetchall()
+    if not rows:
+        raise ValueError(f"No {provider} {timeframe} reference bars found for {symbol}")
+    df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close", "spread"])
+    df["time"] = pd.to_datetime(df["time"], unit="s", utc=True)
+    return df.drop_duplicates("time").sort_values("time").reset_index(drop=True), instrument, version
+
+
 def atr_values(df: pd.DataFrame, period: int = 14) -> np.ndarray:
     prev = df.close.shift(1)
     tr = pd.concat([df.high - df.low, (df.high - prev).abs(), (df.low - prev).abs()], axis=1).max(axis=1)
@@ -234,32 +270,34 @@ def parameter_grid():
                "buffer": buffer, "max_sl": max_sl}
 
 
-def save_result(db_path: str, symbol: str, timeframe: str, result: dict, dataset_version: str):
+def save_result(db_path: str, symbol: str, timeframe: str, result: dict, dataset_version: str,
+                dataset_source: str = "mt5_broker_bars"):
     config = json.dumps(result["config"], separators=(",", ":"))
     metrics = json.dumps(result, separators=(",", ":"))
     now = int(time.time())
     run_id = uuid.uuid4().hex
     with connect(db_path) as db:
         ensure_schema(db)
-        db.execute("INSERT INTO rr13_smc_results_v2 VALUES(?,?,?,?,?,?,?) "
-                   "ON CONFLICT(symbol,timeframe) DO UPDATE SET config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
-                   (symbol, timeframe, config, metrics, int(result["ready"]), result["latest_bar"], now))
-        # Keep the established M15 score cache readable for the previous EA
-        # while the multi-timeframe contract rolls out.
-        if timeframe == "M15":
-            db.execute("CREATE TABLE IF NOT EXISTS rr13_smc_results(symbol TEXT PRIMARY KEY,base_tf TEXT NOT NULL,config TEXT NOT NULL,metrics TEXT NOT NULL,ready INTEGER NOT NULL,latest_bar INTEGER NOT NULL,trained_utc INTEGER NOT NULL)")
-            db.execute("INSERT INTO rr13_smc_results VALUES(?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
+        if dataset_source == "mt5_broker_bars":
+            db.execute("INSERT INTO rr13_smc_results_v2 VALUES(?,?,?,?,?,?,?) "
+                       "ON CONFLICT(symbol,timeframe) DO UPDATE SET config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
                        (symbol, timeframe, config, metrics, int(result["ready"]), result["latest_bar"], now))
+            # Only broker-feed results can update the EA's live score cache.
+            if timeframe == "M15":
+                db.execute("CREATE TABLE IF NOT EXISTS rr13_smc_results(symbol TEXT PRIMARY KEY,base_tf TEXT NOT NULL,config TEXT NOT NULL,metrics TEXT NOT NULL,ready INTEGER NOT NULL,latest_bar INTEGER NOT NULL,trained_utc INTEGER NOT NULL)")
+                db.execute("INSERT INTO rr13_smc_results VALUES(?,?,?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET base_tf=excluded.base_tf,config=excluded.config,metrics=excluded.metrics,ready=excluded.ready,latest_bar=excluded.latest_bar,trained_utc=excluded.trained_utc",
+                           (symbol, timeframe, config, metrics, int(result["ready"]), result["latest_bar"], now))
         db.execute(
             "INSERT INTO rr13_backtest_runs "
             "(run_id,symbol,timeframe,dataset_source,dataset_version,segment,started_utc,completed_utc,metrics,status) "
             "VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (run_id, symbol, timeframe, "mt5_broker_bars", dataset_version,
+            (run_id, symbol, timeframe, dataset_source, dataset_version,
              "chronological_20pct_holdout", now, now, metrics, "completed"),
         )
 
 
-def persist_structure_events(db_path: str, symbol: str, timeframe: str, df: pd.DataFrame):
+def persist_structure_events(db_path: str, symbol: str, timeframe: str, df: pd.DataFrame,
+                             source: str = "exness_mt5"):
     """Persist source-labelled, confirmed SMC events for later pattern research."""
     events = analyze_smc(df)
     counts: dict[str, int] = {}
@@ -274,7 +312,7 @@ def persist_structure_events(db_path: str, symbol: str, timeframe: str, df: pd.D
         event_id = hashlib.sha256(json.dumps([symbol, timeframe, source_version, stamp,
                                                event.kind, event.direction, event.level, details],
                                               separators=(",", ":"), default=str).encode()).hexdigest()
-        rows.append((event_id, symbol, timeframe, source_version, "exness_mt5", stamp,
+        rows.append((event_id, symbol, timeframe, source_version, source, stamp,
                      event.kind, event.direction, event.level, details))
     with connect(db_path) as db:
         ensure_schema(db)
@@ -317,6 +355,8 @@ def publish_score(result: dict):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--symbol", required=True)
+    p.add_argument("--data-source", choices=("broker", "dukascopy"), default="broker",
+                   help="Use broker bars for live-gate training, or Dukascopy reference bars for research-only backtests")
     p.add_argument("--timeframe", choices=TIMEFRAME_MINUTES, default="M15")
     p.add_argument("--db-path", default=os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db"))
     p.add_argument("--min-bars", type=int, default=None,
@@ -337,17 +377,30 @@ def main():
     else:
         default_min_bars = 400
     min_bars = args.min_bars or int(os.environ.get("RR13_MIN_BARS_" + args.timeframe, default_min_bars))
-    df = load_bars(args.db_path, args.symbol, args.timeframe)
+    if args.data_source == "dukascopy":
+        df, provider_instrument, provider_version = load_external_bars(
+            args.db_path, "dukascopy", args.symbol, args.timeframe)
+        dataset_source = "dukascopy_reference"
+        structure_source = "dukascopy"
+    else:
+        df = load_bars(args.db_path, args.symbol, args.timeframe)
+        provider_instrument = None
+        provider_version = None
+        dataset_source = "mt5_broker_bars"
+        structure_source = "exness_mt5"
     span_years = (df.time.iloc[-1] - df.time.iloc[0]).total_seconds() / (365.25 * 86400)
     latest_bar = int(df.time.iloc[-1].timestamp())
     dataset_version = hashlib.sha256(
         pd.util.hash_pandas_object(df[["time", "open", "high", "low", "close", "spread"]], index=True)
         .values.tobytes()
     ).hexdigest()
+    if provider_version:
+        dataset_version = f"{provider_instrument}:{provider_version}:{dataset_version}"
     if len(df) < min_bars:
         raise SystemExit(f"Waiting for at least {min_bars} {args.timeframe} bars for {args.symbol}; received {len(df)} bars ({span_years:.2f} years).")
     atr = atr_values(df)
-    structure_report = persist_structure_events(args.db_path, args.symbol, args.timeframe, df)
+    structure_report = persist_structure_events(args.db_path, args.symbol, args.timeframe, df,
+                                                source=structure_source)
     n = len(df)
     split = int(n * 0.8)
     candidates = []
@@ -383,8 +436,9 @@ def main():
                   "history_years": round(span_years, 3), "bars": n, "latest_bar": latest_bar,
                   "structure_analysis": structure_report, "backtested_trades": backtested_trades,
                   "setup_log_version": 1}
-        save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version)
-        publish_score(result)
+        save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version, dataset_source)
+        if dataset_source == "mt5_broker_bars":
+            publish_score(result)
         print(f"{args.symbol}: no stable training configuration; default-config holdout is descriptive only and the score gate remains closed.")
         print(json.dumps(result, indent=2))
         return
@@ -413,8 +467,9 @@ def main():
               "structure_analysis": structure_report,
               "win_target": args.win_target, "rr": args.rr,
               "backtested_trades": backtested_trades, "setup_log_version": 1}
-    save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version)
-    publish_score(result)
+    save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version, dataset_source)
+    if dataset_source == "mt5_broker_bars":
+        publish_score(result)
     print(json.dumps(result, indent=2))
 
 

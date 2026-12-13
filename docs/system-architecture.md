@@ -41,7 +41,7 @@ The code includes a PostgreSQL connection adapter. Current systemd examples stil
 | `rr13_feed_server.py` | Authenticates feed writes, validates OHLC/timeframes, versions broker bars, stores outside-provider bars separately, and saves instrument specs. |
 | `rr13_data_reconcile.py` | Compares overlapping broker/reference bars and marks differences or missing records as quarantined. It does not merge prices or infer contract equivalence. |
 | `rr13_market_intelligence.py` | Aggregates observed bars, reports data quality, identifies confirmed SMC structures, detects a descriptive market regime, and calculates explainable setup scores. |
-| `rr13_smc_backtest.py` | Runs chronological walk-forward testing of the existing SMC BOS/order-block limit setup and writes readiness results. This is not yet a test of every SMC pattern in the intelligence module. |
+| `rr13_smc_backtest.py` | Runs chronological walk-forward testing of the existing SMC BOS/order-block limit setup. Broker-feed runs can update the EA score cache; optional Dukascopy runs are isolated research records and never update live scores. This is not yet a test of every SMC pattern in the intelligence module. |
 | `rr13_chart_worker.py` | Watches recently registered charts and evaluates each eligible timeframe with enough broker history. |
 | `rr13_dukascopy_import.py` | Downloads reference history in monthly chunks and posts source-separated provider data when the authenticated feed is configured. No dataset is shipped with the source tree. |
 

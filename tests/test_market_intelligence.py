@@ -9,7 +9,7 @@ import pandas as pd
 from rr13_db import connect, ensure_schema
 from rr13_instruments import canonical_for_broker_symbol, resolve_broker_symbol
 from rr13_data_reconcile import reconcile_pair
-from rr13_smc_backtest import persist_structure_events, simulate
+from rr13_smc_backtest import load_external_bars, persist_structure_events, save_result, simulate
 from rr13_mt5_bridge import rr13_magic_numbers, strategy_from_comment, timeframe_from_comment
 from rr13_dukascopy_import import api_root_from_feed_url
 import rr13_feed_server as feed
@@ -39,6 +39,33 @@ class MarketIntelligenceTests(unittest.TestCase):
     def test_external_data_import_uses_the_same_feed_host_root(self):
         self.assertEqual(api_root_from_feed_url("https://host.example/api/bars"), "https://host.example")
         self.assertEqual(api_root_from_feed_url("https://host.example"), "https://host.example")
+
+    def test_external_backtest_joins_bid_ask_and_stays_out_of_live_score_cache(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            db_path = Path(temporary) / "market.db"
+            with connect(db_path) as db:
+                ensure_schema(db)
+                rows = [
+                    ("dukascopy", "btcusd", "BTCUSD", "M15", "bid", 100, 10, 12, 9, 11,
+                     None, "{}", "v1", 1.0),
+                    ("dukascopy", "btcusd", "BTCUSD", "M15", "ask", 100, 10.1, 12.1, 9.1, 11.2,
+                     None, "{}", "v1", 1.0),
+                ]
+                db.executemany(
+                    "INSERT INTO rr13_external_bars(provider,instrument,mapped_symbol,timeframe,price_side,time,open,high,low,close,volume,source_metadata,data_version,quality_score) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    rows,
+                )
+            bars, instrument, version = load_external_bars(str(db_path), "dukascopy", "BTCUSD", "M15")
+            self.assertEqual(instrument, "btcusd")
+            self.assertEqual(version, "v1")
+            self.assertAlmostEqual(float(bars.iloc[0].spread), 0.2)
+            save_result(str(db_path), "BTCUSD", "M15",
+                        {"config": {}, "ready": True, "latest_bar": 100}, "v1",
+                        dataset_source="dukascopy_reference")
+            with connect(db_path) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM rr13_smc_results_v2").fetchone()[0], 0)
+                source = db.execute("SELECT dataset_source FROM rr13_backtest_runs").fetchone()[0]
+            self.assertEqual(source, "dukascopy_reference")
 
     def test_resampler_does_not_create_empty_candles(self):
         source = pd.DataFrame({

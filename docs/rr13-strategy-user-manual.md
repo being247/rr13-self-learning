@@ -20,6 +20,8 @@ The importer is designed to request at least two calendar years, where available
 
 BTCUSD and ETHUSD have limited Dukascopy candle coverage at shorter periods; only observed ticks can support derived minute candles where available. Empty minutes remain absent. Dukascopy LIGHT.CMD/USD crude is not assumed to match Exness USOIL. These provider series must stay reference-only or quarantined until instrument equivalence and sessions are reviewed.
 
+After reference bars have been imported, run a separate research backtest with `python rr13_smc_backtest.py --symbol BTCUSD --timeframe M15 --data-source dukascopy` (replace the canonical symbol as needed). These runs appear in the private Backtested Data page, are labeled as reference research, and never update the EA's live score cache. The simulator estimates spread from the provider's ask and bid candle closes; it is not a tick replay or an Exness execution simulation.
+
 ## How the SMC research path works
 
 1. **Register symbols.** The EA periodically registers every configured scanner symbol and the shared execution period. The bridge uses active chart registrations to determine which symbols to sync.
