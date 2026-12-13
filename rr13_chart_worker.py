@@ -17,6 +17,7 @@ PYTHON = sys.executable
 TRAIN_SCRIPT = Path(__file__).with_name("rr13_smc_backtest.py")
 RETRAIN_SECONDS = int(os.environ.get("RR13_RETRAIN_SECONDS", "21600"))
 POLL_SECONDS = int(os.environ.get("RR13_CHART_POLL_SECONDS", "30"))
+MIN_M15_BARS = max(300, int(os.environ.get("RR13_MIN_M15_BARS", "1000")))
 
 
 def active_charts():
@@ -81,7 +82,7 @@ def publish_cached(symbol, metrics, current_bar):
 
 
 def main():
-    print("RR13 chart learner started; M15 only, one active chart symbol at a time per request.", flush=True)
+    print(f"RR13 chart learner started; M15 only, flexible history, minimum warm-up {MIN_M15_BARS} bars.", flush=True)
     while True:
         try:
             charts = active_charts()
@@ -94,16 +95,16 @@ def main():
                 years = (latest - first) / (365.25 * 86400)
                 result = saved_result(symbol)
                 needs_train = result is None or latest - int(result[0].get("latest_bar", 0)) >= 96 * 15 * 60
-                if years >= 4.9 and (needs_train or now - result[1] >= RETRAIN_SECONDS):
-                    print(f"Training SMC for attached chart {symbol}: {count} M15 bars, {years:.2f} years.", flush=True)
+                if count >= MIN_M15_BARS and (needs_train or now - result[1] >= RETRAIN_SECONDS):
+                    print(f"Training SMC for attached chart {symbol}: {count} available M15 bars, {years:.2f} years.", flush=True)
                     proc = subprocess.run([PYTHON, str(TRAIN_SCRIPT), "--symbol", symbol, "--db-path", DB,
-                                           "--years", "5", "--win-target", "60"],
+                                           "--min-bars", str(MIN_M15_BARS), "--win-target", "60"],
                                           cwd=str(TRAIN_SCRIPT.parent), check=False)
                     if proc.returncode:
-                        print(f"SMC training for {symbol} returned code {proc.returncode}; will retry after more data.", flush=True)
+                        print(f"SMC analysis for {symbol} returned code {proc.returncode}; will retry on the next cycle.", flush=True)
                     result = saved_result(symbol)
-                elif years < 4.9:
-                    print(f"Waiting on {symbol} five-year M15 history ({years:.2f}/5 years).", flush=True)
+                elif count < MIN_M15_BARS:
+                    print(f"Waiting on {symbol} minimum M15 warm-up ({count}/{MIN_M15_BARS} bars; {years:.2f} years available).", flush=True)
                 if result:
                     publish_cached(symbol, result[0], latest)
         except Exception as exc:
@@ -113,4 +114,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
