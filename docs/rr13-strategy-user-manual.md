@@ -7,8 +7,8 @@ This deployment is fixed to **M15** and the **Smart Money Concepts (SMC) break-o
 ## How one setup becomes an order
 
 1. **Chart registration:** When the EA loads on a symbol, it registers that symbol with Ubuntu and refreshes the registration periodically. Detaching the EA marks it inactive.
-2. **History sync:** The Windows bridge polls Ubuntu for active symbols. It fetches five years of M15 candles and then sends new bars. Ubuntu writes them into `/opt/rr13/data/rr13_market.db`.
-3. **Historical SMC analysis:** After at least 4.9 years are available, Ubuntu finds confirmed swing highs/lows and break-of-structure events. For each event it identifies a nearby opposing candle as the order block.
+2. **History sync:** The Windows bridge polls Ubuntu for active symbols. By default it requests up to five years of M15 candles, then sends new bars. Set `--history-years` to change the request. MT5 and the broker determine how many bars are available; Ubuntu stores received bars in `/opt/rr13/data/rr13_market.db`.
+3. **Historical SMC analysis:** After at least 1,000 M15 bars are available, Ubuntu finds confirmed swing highs/lows and break-of-structure events across the available history. For each event it identifies a nearby opposing candle as the order block.
 4. **Parameter selection:** Ubuntu compares a bounded set of SMC parameters using chronological training folds. It chooses one configuration based only on the training portion, then evaluates it on a later holdout segment.
 5. **Readiness gate:** A direction is marked ready only when the final holdout has at least 30 trades, a win rate strictly greater than 60%, and positive mean R. If it fails, that direction stays blocked. The threshold is a validation rule, not a promise of future returns.
 6. **Live setup:** On each new M15 bar, the EA waits for a valid structure break. It stages a buy-limit or sell-limit order at the order-block edge. A newer valid setup may replace an older pending setup. The order expires after the configured number of M15 bars or is cancelled if price closes through the stop level.
@@ -18,13 +18,13 @@ This deployment is fixed to **M15** and the **Smart Money Concepts (SMC) break-o
 
 ## Historical test and limitations
 
-The backtest uses M15 OHLC candles and the recorded spread where available. If a bar reaches both stop and target, the simulation counts the stop first. A pending order that fills and touches an exit within the same bar is treated conservatively. It divides the five-year history chronologically: early folds select parameters and the later portion evaluates the selected configuration.
+The backtest uses all available M15 OHLC candles and the recorded spread where available; it does not require a fixed number of years. If a bar reaches both stop and target, the simulation counts the stop first. A pending order that fills and touches an exit within the same bar is treated conservatively. It divides available history chronologically: early folds select parameters and the later portion evaluates the selected configuration.
 
 The model cannot guarantee a 60% live win rate. Broker history, commission, slippage, execution, gaps, and available spread data can differ from the simulation. Repeated retraining also means a holdout is not permanently untouched. Review the trade count, expectancy, spread assumptions, and demo results before enabling live trading. Never raise risk to compensate for a failed validation gate.
 
 ## Install and connect the Windows side
 
-1. Keep MT5 logged in to the intended broker account. In **Tools → Options → Charts**, set **Max bars in chart** to at least **200,000**, restart MT5, and wait for the broker to load history. Five years of M15 requires roughly 175,000 bars; the broker must actually provide them.
+1. Keep MT5 logged in to the intended broker account. In **Tools → Options → Charts**, set **Max bars in chart** as high as the history you want MT5 to expose (200,000 supports roughly five years of M15), restart MT5, and wait for the broker to load history. The learner uses available data after its 1,000-bar warm-up.
 2. Copy the updated `RR13_EA.mq5` into the terminal's `MQL5\Experts` folder and compile it in MetaEditor. The EA should use `TF=PERIOD_M15` and `AIBaseTF=PERIOD_M15`. Keep `StartEnabled=false` until the connection and demo behavior are checked.
 3. In MT5, open **Tools → Options → Expert Advisors** and allow WebRequest for `https://169-58-149-237.sslip.io`.
 4. Set the EA inputs `ChartAPIUrl`, `ChartAPIToken`, `ScoreAPIUrl`, and `ScoreAPIToken`. Ubuntu token names are `RR13_CHART_TOKEN` and `RR13_SCORE_TOKEN` in `/etc/rr13/rr13.env`. Do not paste token values into chat or source control.
@@ -61,9 +61,8 @@ Market bars, SMC results, score settings, and trade snapshots live in `/opt/rr13
 | Chart does not appear on Ubuntu | Confirm the EA compiled and loaded, WebRequest domain is allowlisted, `ChartAPIToken` is correct, and the Experts tab has no HTTP error. |
 | Bridge reports no active charts | Keep the EA attached and ensure `RR13_FEED_TOKEN` is set; the bridge uses the feed token for `/api/selection`. |
 | Ubuntu says history is short | Raise MT5 **Max bars in chart**, restart MT5, allow history to download, and keep the bridge running. Check broker history availability. |
-| No setup becomes ready | Review worker logs and coverage first. Five years plus the sample/trade-count and >60%/positive-expectancy criteria are all required. A failed test correctly leaves the gate closed. |
+| No setup becomes ready | Review worker logs and coverage first. A short sample may be analyzed but still fail the minimum out-of-sample trade-count, >60% win-rate, or positive-expectancy checks; the gate then stays closed. |
 | EA will not send an order | Check Algo Trading, `StartEnabled`, the M15 timeframe, spread/session/daily limits, the readiness score, order size rules, and broker minimum stop distance. |
 | Dashboard has no trades | Keep the bridge running with `RR13_TRADES_URL` and `RR13_TRADE_TOKEN`; the EA must use the configured magic number. |
 
 Use a demo account to confirm the complete flow before enabling live orders. The EA, bridge, Ubuntu services, broker, and site can fail independently; the approval gate is designed to block a new SMC setup when its score is absent or stale.
-
