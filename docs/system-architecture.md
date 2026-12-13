@@ -6,8 +6,8 @@
 flowchart LR
   DS[Dukascopy history] -->|provider prices + provenance| Import[History importer]
   Import -->|separate external tables| DB[(RR13 database)]
-  MT5[Exness MT5 terminal] --> EA[RR13 EA on selected charts]
-  EA -->|chart registration| Feed[Ubuntu authenticated API]
+  MT5[Exness MT5 terminal] --> EA[One RR13 EA scanner · up to 8 symbols]
+  EA -->|symbol and timeframe registrations| Feed[Ubuntu authenticated API]
   MT5 --> Bridge[Python MT5 bridge]
   Bridge -->|broker OHLC + instrument specs| Feed
   Feed -->|versioned broker bars| DB
@@ -36,7 +36,7 @@ The code includes a PostgreSQL connection adapter. Current systemd examples stil
 
 | Component | Responsibility |
 | --- | --- |
-| `RR13_EA.mq5` | Registers attached chart/timeframe, evaluates the EA's SMC entry path, manages risk and positions, and submits orders through the current MT5 connection. It compiles locally; no live order has been verified by this work. |
+| `RR13_EA.mq5` | Registers up to eight configured broker symbols on one execution timeframe, evaluates SMC setups per symbol, manages portfolio risk and positions, and submits orders through the current MT5 connection. |
 | `rr13_mt5_bridge.py` | Reads broker rates and MT5 instrument specs, tracks chart-selected symbols, and streams supported timeframes to the Ubuntu feed. |
 | `rr13_feed_server.py` | Authenticates feed writes, validates OHLC/timeframes, versions broker bars, stores outside-provider bars separately, and saves instrument specs. |
 | `rr13_data_reconcile.py` | Compares overlapping broker/reference bars and marks differences or missing records as quarantined. It does not merge prices or infer contract equivalence. |
@@ -51,7 +51,7 @@ The code includes a PostgreSQL connection adapter. Current systemd examples stil
 - Dukascopy's LIGHT crude instrument is not automatically equivalent to an Exness USOIL CFD. The configured mapping stays quarantined until contract review.
 - Timeframe performance, learning statistics, provider reconciliation, PostgreSQL production mode, and forward-test status must be built from real records. No metrics are seeded or fabricated.
 - The present EA has a dedicated SMC main entry route. Its older scalper implementation is not available as an active SMC scalping engine. Do not turn on scalping as part of this branch until the independent SMC module and controls are implemented and tested.
-- One EA instance executes on its attached chart timeframe. The worker analyzes all eligible stored periods; multiple-timeframe execution currently requires one EA attachment per desired symbol/timeframe chart. Per-timeframe magic IDs and setup claims isolate orders and prevent duplicate submissions among same-timeframe chart instances.
+- One EA instance scans up to eight exact broker symbol names on its selected execution timeframe. The worker analyzes all eligible stored periods independently; multi-timeframe research does not mean multi-timeframe execution. Keep one scanner instance on the account to avoid duplicate scanning and overlapping risk.
 - The EA has a built-in MT5 high-impact calendar filter. External news/event aggregation, correlation-aware risk, slippage/latency analytics, dashboard START/STOP controls, automatic recovery drills, and full live/demo/history result separation remain outstanding.
 - Raw provider ticks are stored with provenance but are not yet used for tick-replay backtests.
 

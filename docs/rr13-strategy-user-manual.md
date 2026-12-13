@@ -2,17 +2,17 @@
 
 ## What RR13 is designed to do
 
-RR13 is being expanded into a multi-asset, all-timeframe Smart Money Concepts research and execution system. The target assets start with BTCUSD, ETHUSD, USOIL, XAUUSD, and EURUSD, with room for three more. The 21 MT5 chart periods are eligible for analysis. Each chart registration selects its symbol; the Python worker can assess the available synchronized history for that symbol across the configured periods.
+RR13 uses one MT5 EA instance to scan up to eight exact broker symbols on a shared execution timeframe. The symbol list is set with the EA's `SymbolsToTrade` input. The Windows bridge follows the active registrations and can stream supported MT5 periods. The Ubuntu worker analyzes registered symbols on periods where enough broker history is available; the EA does not execute on every research timeframe at once.
 
-The EA evaluates and executes on the timeframe of the chart it is attached to. To run EA execution on several periods for a symbol, attach it to one chart per desired period; each period receives its own magic number and signal file. The Python learner assesses all eligible periods independently once sufficient data is stored.
+The EA uses its `TF` input for every listed symbol. If `TF=PERIOD_CURRENT`, it takes the period of the one chart where the EA is attached. Keep one scanner instance only; attaching another instance can duplicate symbol registrations and risk checks. The Python learner assesses other eligible stored periods independently.
 
-The Ubuntu host receives research data and serves the website. The Windows host runs the logged-in MetaTrader 5 terminal, RR13 EA, and Python bridge. Broker orders must continue to pass through the existing MT5 terminal. The EA source compiled successfully on the development PC; that does not verify an Ubuntu connection, a broker fill, or profitable results.
+The Ubuntu host stores broker bars, runs the research worker and APIs, and serves the website. The Windows host runs the logged-in MetaTrader 5 terminal, RR13 EA, and Python bridge. Broker orders pass through the existing MT5 terminal. Ubuntu's chart-worker, feed, and site services were observed active on 2026-12-13; that does not verify complete history, a broker fill, or profitable results.
 
 ## Data sources and their roles
 
 ### Exness MT5 broker feed
 
-The bridge requests broker OHLC for selected chart symbols and supported periods. MT5 history availability determines the actual returned range. The API stores broker candles as execution-reference history and keeps revisions in a version table. It stores the MT5 contract specification separately by broker symbol.
+The bridge requests broker OHLC for active scanner symbols and supported periods. MT5 history availability and the terminal's Max. bars in chart setting determine the actual returned range. The API stores broker candles in the `bars` table and keeps revisions and MT5 contract specifications separately.
 
 ### Dukascopy reference history
 
@@ -22,7 +22,7 @@ BTCUSD and ETHUSD have limited Dukascopy candle coverage at shorter periods; onl
 
 ## How the SMC research path works
 
-1. **Register a chart.** The EA periodically reports the attached chart symbol and period. The bridge uses active chart registration to determine which symbols to sync.
+1. **Register symbols.** The EA periodically registers every configured scanner symbol and the shared execution period. The bridge uses active chart registrations to determine which symbols to sync.
 2. **Collect broker bars.** The bridge requests available MT5 rates, converts timestamps to epoch UTC, and submits separate timeframe batches. It also reports contract size, tick size/value, and volume limits.
 3. **Validate history.** The Python intelligence module checks malformed OHLC, non-finite values, duplicate times, and observed gaps. It never repairs missing candles by filling them.
 4. **Identify structures.** Confirmed swings, BOS/CHoCH/MSS, liquidity pools/sweeps, inducement candidates, order blocks, breaker/mitigation blocks, FVGs and their mitigation, displacement, premium/discount, prior day/week levels, and UTC session boundaries are represented as timestamped events. A pivot is dated at the bar where confirmation becomes knowable, avoiding use of future bars as if they were known earlier.
@@ -42,10 +42,10 @@ BTCUSD and ETHUSD have limited Dukascopy candle coverage at shorter periods; onl
 
 The EA's daily baseline is persisted as a terminal global variable when first observed that server day. If MT5 and the EA are both offline at the broker's midnight and no baseline was saved, the first observation after restart becomes the baseline; operators should account for this recovery limitation.
 
-## What is not ready for production
+## Current deployment status and remaining work
 
-- The authenticated Termalin SSH session was not available in the development session, so the Ubuntu host was not connected or changed.
-- No Dukascopy history was downloaded to the Ubuntu database in this work session; the importer needs Node.js and the authenticated feed URL/token.
+- Ubuntu services are active, but the broker history is not yet two years deep for all recently registered symbols. Verify coverage per symbol and timeframe before relying on validation scores.
+- No Dukascopy history is currently stored in the external reference tables. Its importer requires Node.js and authenticated feed access. Provider prices remain separate from Exness prices, and the configured oil provider instrument is not assumed to match Exness USOIL.
 - PostgreSQL support has code but has not been tested against a PostgreSQL server or migrated in the Ubuntu systemd deployment. Current services still use SQLite.
 - Independent SMC scalping, timeframe performance rankings, dashboard START/STOP/configuration controls, correlation-aware portfolio exposure, and execution-quality analytics are not complete. The EA uses the built-in MT5 high-impact calendar filter; external event sources are not integrated.
 - Raw provider ticks are persisted with both quote sides, but the current strategy backtester simulates candle bars and does not replay raw ticks for fill modeling.
@@ -53,11 +53,11 @@ The EA's daily baseline is persisted as a terminal global variable when first ob
 
 ## Operator setup checklist
 
-1. Install the current EA build in the intended MT5 terminal and compile it in MetaEditor. Keep `StartEnabled=false` while validating connectivity and charts.
+1. Install the current EA build in the intended MT5 terminal and compile it in MetaEditor. Keep trading stopped while validating connectivity, history, and scores.
 2. Add the Ubuntu HTTPS origin to MT5's WebRequest allowlist. Store feed, score, and chart tokens in local terminal/server environment settings, never in the repository.
 3. Start the Python bridge on the Windows terminal host using the correct MT5 terminal path and `--follow-charts`.
 4. Verify `/health`, authenticated feed status, selected chart symbols, latest broker bars, and contract-spec rows from the Ubuntu side.
-5. Attach the EA to demo charts and wait for the bridge to synchronize history for the chosen symbols and periods.
+5. Attach one EA instance to a demo chart, configure up to eight exact symbols in `SymbolsToTrade`, choose the shared execution `TF`, and wait for the bridge to synchronize history.
 6. Inspect provider import provenance and the reconciliation quarantine before relying on outside data.
 7. Run the local suite with `python -m unittest discover -s tests -v`, then inspect per-symbol/timeframe holdout results. The presence of passing tests is not proof that an investment strategy is profitable.
 8. Use demo forward testing to validate order placement, retcodes, daily risk reset, break-even edits, restarts, and duplicate prevention before considering live deployment.

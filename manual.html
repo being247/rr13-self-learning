@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Current RR13 multi-symbol SMC scanner operations, history pipeline, order checks, risk controls, and troubleshooting.">
+  <meta name="theme-color" content="#101c2a"><title>RR13 | Scanner User Manual</title>
+  <style>
+    :root{--navy:#101c2a;--gold:#b99258;--gold2:#e5cc9d;--paper:#f5f2eb;--white:#fff;--ink:#182536;--muted:#647184;--line:#e4ded2;--green:#306b58;--serif:Georgia,"Times New Roman",serif;--sans:Inter,"Segoe UI",Arial,sans-serif}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.75 var(--sans)}a{color:#765a2e}.top{background:var(--navy);color:#fff}.topin{width:min(1160px,calc(100% - 36px));height:72px;margin:auto;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;gap:12px;align-items:center;color:white;text-decoration:none}.mark{width:39px;height:39px;display:grid;place-items:center;border:1px solid var(--gold);color:var(--gold2);font:700 12px var(--serif)}.brand strong{display:block;font:500 16px var(--serif);letter-spacing:.12em}.brand small{display:block;color:#acb7c5;font-size:10px;letter-spacing:.15em;text-transform:uppercase}.navlinks{display:flex;gap:20px}.navlinks a{color:#e0e5ec;text-decoration:none;font-size:12px}.hero{background:var(--navy);color:#fff;padding:57px max(18px,calc((100vw - 1160px)/2)) 60px}.eyebrow{color:var(--gold2);font-size:10px;letter-spacing:.2em;text-transform:uppercase;font-weight:700}.hero h1{font:500 clamp(36px,5vw,56px)/1.08 var(--serif);letter-spacing:-.025em;margin:12px 0}.hero p{max-width:810px;color:#c5ced9;font-size:14px;margin:0}.layout{width:min(1160px,calc(100% - 36px));margin:28px auto 70px;display:grid;grid-template-columns:245px minmax(0,1fr);gap:28px;align-items:start}.toc{position:sticky;top:18px;background:#fff;border:1px solid var(--line);padding:19px}.toc strong{display:block;margin-bottom:10px;font:500 18px var(--serif)}.toc a{display:block;padding:6px 0;text-decoration:none;color:var(--muted);font-size:12px;line-height:1.4}.toc a:hover{color:#715328}.article{background:#fff;border:1px solid var(--line);padding:clamp(22px,4vw,48px)}.article h2{font:500 29px/1.2 var(--serif);margin:42px 0 12px;padding-top:8px;border-top:1px solid var(--line)}.article h2:first-child{margin-top:0}.article h3{font:500 20px/1.3 var(--serif);margin:25px 0 6px}.article p{margin:10px 0;color:#3d4b5d}.article ul,.article ol{padding-left:22px;color:#3d4b5d}.article li{padding:3px 0}.lead{font-size:17px!important;color:#2a394a!important}.notice{border-left:4px solid var(--gold);background:#faf5ea;padding:17px 19px;margin:20px 0}.notice strong{color:#624a25}.notice p{margin:4px 0 0}.tablewrap{overflow:auto;margin:18px 0}table{border-collapse:collapse;width:100%;min-width:600px;font-size:12px}th,td{padding:10px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:#5b482b;background:#faf7f1}.pill{display:inline-block;border:1px solid #d9c9a8;background:#fbf6ea;padding:2px 8px;border-radius:30px;color:#6d5125;font-size:11px}.code{overflow:auto;background:var(--navy);color:#f2eadb;padding:14px 16px;border-radius:4px;font:12px/1.6 ui-monospace,Consolas,monospace}.back{display:flex;justify-content:space-between;gap:12px;padding:20px max(18px,calc((100vw - 1160px)/2));background:var(--navy);color:#b8c3d1;font-size:11px}.back a{color:var(--gold2);text-decoration:none}@media(max-width:800px){.layout{grid-template-columns:1fr}.toc{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 13px}.toc strong{grid-column:1/-1}.hero{padding-top:43px}.navlinks{gap:11px}.navlinks a{font-size:10px}}@media(max-width:430px){.topin{height:64px}.navlinks a:first-child{display:none}.layout{width:calc(100% - 24px);margin-top:14px}.hero{padding-left:12px;padding-right:12px}}
+  </style>
+</head>
+<body>
+  <header class="top"><div class="topin"><a class="brand" href="/" aria-label="RR13 home"><span class="mark">RR13</span><span><strong>RR13</strong><small>Scanner manual</small></span></a><nav class="navlinks"><a href="/">Home</a><a href="/performance.html">Live performance</a></nav></div></header>
+  <section class="hero"><div class="eyebrow">Current operating guide · EA 3.40</div><h1>Multi-Symbol SMC Scanner Manual</h1><p>How the single-instance scanner registers broker symbols, receives history, evaluates SMC setups, applies risk and Ubuntu validation, and submits an order through MT5.</p></section>
+  <main class="layout">
+    <nav class="toc" aria-label="Manual contents"><strong>In this guide</strong><a href="#system">1. System overview</a><a href="#setup">2. Scanner setup</a><a href="#history">3. History and research</a><a href="#smc">4. SMC signal to order</a><a href="#gates">5. Entry gates and risk</a><a href="#operation">6. Operating checklist</a><a href="#performance">7. Performance page</a><a href="#troubleshoot">8. Troubleshooting</a></nav>
+    <article class="article">
+      <p class="lead">RR13 is split across three running parts: the MetaTrader EA scans and places orders, a Windows Python bridge transfers broker data, and Ubuntu stores history, runs SMC research, validates setups, and hosts the website.</p>
+      <div class="notice"><strong>Important:</strong><p>Historical analysis and validation scores do not guarantee future results. The EA starts stopped by default. Verify the connected account, exact symbols, server data, risk inputs, and demo behavior before enabling order entry.</p></div>
+
+      <h2 id="system">1. System overview</h2>
+      <div class="tablewrap"><table><thead><tr><th>Part</th><th>Runs on</th><th>Role</th></tr></thead><tbody>
+        <tr><td>RR13 EA</td><td>Windows VPS, inside MT5</td><td>Registers configured symbols, scans SMC on the chosen execution timeframe, checks the Ubuntu validation response and risk gates, then sends an MT5 trade request.</td></tr>
+        <tr><td>MT5 bridge</td><td>Windows VPS, Python 3.12</td><td>Reads available Exness bars and instrument specifications from the logged-in MT5 terminal, uploads them to Ubuntu, and follows active RR13 registrations.</td></tr>
+        <tr><td>Feed API and database</td><td>Ubuntu VPS</td><td>Accepts authenticated bars and trades. Broker candles are stored in the `bars` table; provider reference bars and ticks use separate tables.</td></tr>
+        <tr><td>Chart learner</td><td>Ubuntu VPS</td><td>Analyzes registered symbols across available periods, backtests the SMC setup with walk-forward data, and publishes current validation status.</td></tr>
+        <tr><td>Website</td><td>Ubuntu VPS</td><td>Serves the home page and this manual. The performance page reads trade snapshots from the Ubuntu API.</td></tr>
+      </tbody></table></div>
+      <p>The current EA can scan up to eight symbols in one instance. The selected execution timeframe is shared by every symbol in that list. The bridge can collect supported timeframes for research; that does not mean the EA executes every timeframe at once.</p>
+
+      <h2 id="setup">2. Scanner setup</h2>
+      <ol>
+        <li>Install the current `RR13_EA.mq5` in the intended MT5 terminal’s <code>MQL5\Experts</code> folder and compile it in MetaEditor.</li>
+        <li>In MT5, allow Algo Trading and add the Ubuntu HTTPS origin to <strong>Tools → Options → Expert Advisors → Allow WebRequest</strong>.</li>
+        <li>Attach the EA to <strong>one chart only</strong>. Set <code>SymbolsToTrade</code> to up to eight exact names from Market Watch, separated by commas (for example, <code>BTCUSDm,XAUUSDm,USOILm</code>).</li>
+        <li>Set <code>TF</code> to the one execution timeframe for all listed symbols. If left as <code>PERIOD_CURRENT</code>, the attached chart’s period is used.</li>
+        <li>Set the private chart and score tokens in the EA inputs. Keep the feed token in the Windows bridge environment. Never paste tokens into the site or source control.</li>
+        <li>Keep MT5 logged into the intended Exness account and run <code>py -3.12 .\rr13_mt5_bridge.py --follow-charts</code> in the project folder.</li>
+      </ol>
+      <p>MT5’s Market Watch spelling must match exactly, including suffixes such as <code>m</code>. The EA prints which symbols initialized in the Experts tab; the bridge prints the number of registered symbols and the histories it loads.</p>
+
+      <h2 id="history">3. History and research</h2>
+      <p>The Windows bridge requests available MT5 broker bars for active registered symbols and supported periods, then sends them to the Ubuntu feed API. The bridge accepts <code>--history-years</code>; the current bridge defaults to five years, and an explicit two-year backfill is:</p>
+      <pre class="code">py -3.12 .\rr13_mt5_bridge.py --follow-charts --history-years 2</pre>
+      <p>Actual depth depends on Exness history availability and MT5’s <strong>Max. bars in chart</strong> setting. Increase that limit in <strong>Tools → Options → Charts</strong> if the bridge returns a short range. Re-running the bridge upserts bars by symbol, timeframe, and timestamp.</p>
+      <p>The learner uses broker bars from Ubuntu’s `bars` table. It checks data quality and performs chronological walk-forward SMC backtests. It operates on whatever bars are present; a “loaded” count alone does not show that two full years arrived. Check the first/last timestamps and counts per symbol and period.</p>
+      <div class="notice"><strong>Keep outside data separate.</strong><p>Dukascopy is available as a reference-data importer, but its prices do not automatically enter the Exness broker series used by the learner. In particular, the provider’s crude-oil instrument is not assumed to match Exness USOIL. Compare contract, session, bid/ask, and data coverage before using a reference series.</p></div>
+      <p>The Ubuntu worker considers all supported timeframes that have sufficient stored bars. The EA’s execution timeframe remains the single value configured in the scanner.</p>
+
+      <h2 id="smc">4. SMC signal to order</h2>
+      <ol>
+        <li><strong>Read closed bars:</strong> For each configured symbol, the EA waits for a new bar on the scanner timeframe and reads that symbol’s ATR and rates.</li>
+        <li><strong>Confirm structure:</strong> It finds prior swing levels, then looks for a close through a swing high or low as a break of structure.</li>
+        <li><strong>Mark an order block:</strong> The EA records the originating candle zone, direction, and creation time. Parameters can be updated from Ubuntu when a matching SMC result is ready.</li>
+        <li><strong>Request the limit:</strong> With the current SMC limit mode, a fresh setup can place a Buy Limit at the bullish block edge or Sell Limit at the bearish block edge. The stop is beyond the far block edge with an ATR buffer; the target follows the configured reward-to-risk multiple.</li>
+        <li><strong>Validate and size:</strong> The setup must pass the Ubuntu score gate and local filters. Volume uses the broker’s contract values and the stop distance. The order is reported as accepted only after a successful broker return code.</li>
+        <li><strong>Manage the position:</strong> The EA monitors RR13 positions across its managed symbols and applies configured break-even, trailing, and risk rules.</li>
+      </ol>
+      <p>The SMC setup is a rule-based signal path; the Ubuntu learner evaluates historical behavior and supplies validation/configuration. It does not send orders. A valid setup may still produce no order if a filter blocks it, the broker rejects it, or the market never reaches a pending limit price.</p>
+
+      <h2 id="gates">5. Entry gates and risk</h2>
+      <ul>
+        <li><strong>Trading state:</strong> The EA input <code>StartEnabled</code> defaults to false. The terminal’s saved account-level trading state may persist across restarts; start/stop controls change that saved state.</li>
+        <li><strong>Ubuntu validation:</strong> The current build requires a fresh, matching SMC result by default. A missing score, wrong symbol/timeframe, stale result, or not-ready status blocks entry.</li>
+        <li><strong>Setup quality:</strong> Invalidated or aged order blocks, excessive stop distance, unavailable price data, and too-wide spreads can prevent a request.</li>
+        <li><strong>Risk sizing:</strong> Initial risk defaults to 1% of equity. Configured risk is constrained to 1–5%; aggregate open and pending exposure is capped at 8% of equity. The EA skips a trade if volume rounding would exceed the risk allocation.</li>
+        <li><strong>Reward/risk:</strong> The configured target multiple must be at least 3R in the current input validation.</li>
+        <li><strong>Daily protection:</strong> Equity-loss protection can stop new entries for the broker day. Read the EA input and Experts log for the current state.</li>
+        <li><strong>Broker controls:</strong> Market hours, minimum volume, stop distance, free margin, permissions, and return codes remain controlled by MT5 and the broker.</li>
+      </ul>
+      <p>Enabling the MT5 toolbar’s Algo Trading button only permits EAs to trade; it does not start RR13 if its own saved trading state is stopped. Starting RR13 permits scanning; it does not force an immediate order.</p>
+
+      <h2 id="operation">6. Operating checklist</h2>
+      <ol>
+        <li>Confirm the MT5 account and server are the intended ones.</li>
+        <li>Confirm the EA’s Experts log lists every intended symbol as enabled.</li>
+        <li>Confirm the bridge reports the same registered symbols and prints history-loading lines.</li>
+        <li>Confirm Ubuntu’s chart learner is active and scores are available for the exact symbol/timeframe requested by the EA.</li>
+        <li>Confirm Algo Trading and the EA trading state separately.</li>
+        <li>Use a demo account to verify order placement, pending limit behavior, position management, restarts, and broker return codes before live use.</li>
+      </ol>
+
+      <h2 id="performance">7. Live performance page</h2>
+      <p>Open <a href="/performance.html">Live Performance</a> to sign in and view MT5 trade snapshots stored by Ubuntu. This is broker-reported trade history; it is separate from simulated backtest results. The bridge must have trade sync configured for updates to appear. The page refreshes from the authenticated API and shows strategy and trade details where the MT5 snapshot provides them.</p>
+
+      <h2 id="troubleshoot">8. Troubleshooting</h2>
+      <div class="tablewrap"><table><thead><tr><th>What you see</th><th>What to check</th></tr></thead><tbody>
+        <tr><td>“chart symbols=1” on the bridge</td><td>Check the EA input list and Experts log. Ensure the single scanner EA successfully registered every requested symbol.</td></tr>
+        <tr><td>Unknown/unavailable symbol in MT5</td><td>Use the exact Market Watch spelling, select the symbol in Market Watch, and confirm the broker account offers it.</td></tr>
+        <tr><td>Short history range</td><td>Check <strong>Max. bars in chart</strong>, broker coverage, terminal login, and the bridge’s first/last timestamps. The API cannot download bars the terminal does not provide.</td></tr>
+        <tr><td>Score API returns 404 or SMC is not ready</td><td>The worker has not published a matching result yet, or the history is insufficient. Keep the bridge and worker running and inspect their logs.</td></tr>
+        <tr><td>No order appears</td><td>Read the EA Experts log for stopped state, score gate, setup age, spread, risk ceiling, stop distance, or broker return code. An SMC signal is not an order guarantee.</td></tr>
+        <tr><td>Telegram HTTP 409</td><td>Only one process can poll a bot token using getUpdates. Stop duplicate EA instances or another Telegram poller using that same bot token.</td></tr>
+        <tr><td>No recent performance rows</td><td>Check that the bridge has trade sync enabled, the trade token is set in its PowerShell session, and the Ubuntu API accepts trade snapshots.</td></tr>
+      </tbody></table></div>
+      <p>For implementation and limitations, see the project’s system architecture and the current code branch. The public manual describes operation; it does not promise a minimum win rate or future profitability.</p>
+    </article>
+  </main>
+  <footer class="back"><a href="/">← RR13 home</a><span>RR13 multi-symbol SMC scanner · operating manual</span><a href="/performance.html">Live performance →</a></footer>
+</body>
+</html>
