@@ -9,7 +9,7 @@ import pandas as pd
 from rr13_db import connect, ensure_schema
 from rr13_instruments import canonical_for_broker_symbol, resolve_broker_symbol
 from rr13_data_reconcile import reconcile_pair
-from rr13_smc_backtest import persist_structure_events
+from rr13_smc_backtest import persist_structure_events, simulate
 from rr13_mt5_bridge import rr13_magic_numbers, strategy_from_comment, timeframe_from_comment
 import rr13_feed_server as feed
 from rr13_market_intelligence import (
@@ -91,6 +91,40 @@ class MarketIntelligenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_broker_symbol("EURUSD", ["EURUSDm", "EURUSD.pro"])
         self.assertEqual(canonical_for_broker_symbol("BTCUSDm"), "BTCUSD")
+
+    def test_backtest_records_expired_invalidated_and_end_of_window_limit_setups(self):
+        times = pd.date_range("2026-01-01", periods=6, freq="15min", tz="UTC")
+        base = pd.DataFrame({"time": times, "open": [10.5] * 6, "high": [11.0] * 6,
+                             "low": [10.5] * 6, "close": [10.7] * 6, "spread": [0.0] * 6})
+        params = {"age": 1, "buffer": 0.2, "max_sl": 3.0}
+        expired = simulate(base, np.ones(6), {1: (1, 10.0, 8.0, 1.0)}, params, 1, 5, 3.0,
+                           record_trades=True)["trade_log"]
+        self.assertEqual(expired[0]["status"], "expired")
+        self.assertIsNone(expired[0]["opened_at"])
+
+        invalid = base.copy()
+        invalid.loc[2, "close"] = 7.0
+        invalidated = simulate(invalid, np.ones(6), {1: (1, 10.0, 8.0, 1.0)}, params, 1, 5, 3.0,
+                               record_trades=True)["trade_log"]
+        self.assertEqual(invalidated[0]["status"], "invalidated")
+
+        pending = simulate(base, np.ones(6), {1: (1, 10.0, 8.0, 1.0)},
+                           {"age": 20, "buffer": 0.2, "max_sl": 3.0}, 1, 3, 3.0,
+                           record_trades=True)["trade_log"]
+        self.assertEqual(pending[0]["status"], "unfilled_at_end")
+
+    def test_backtest_records_replaced_and_completed_limit_setups(self):
+        times = pd.date_range("2026-01-01", periods=6, freq="15min", tz="UTC")
+        frame = pd.DataFrame({"time": times, "open": [10.5] * 6, "high": [11.0] * 6,
+                              "low": [10.5, 10.5, 10.5, 10.5, 0.0, 10.5],
+                              "close": [10.7] * 6, "spread": [0.0] * 6})
+        result = simulate(frame, np.ones(6), {1: (1, 10.0, 8.0, 1.0),
+                                              2: (-1, 12.0, 10.0, 1.0)},
+                          {"age": 20, "buffer": 0.2, "max_sl": 3.0}, 1, 5, 3.0,
+                          record_trades=True)
+        statuses = [setup["status"] for setup in result["trade_log"]]
+        self.assertIn("cancelled", statuses)
+        self.assertIn("win", statuses)
 
     def test_database_schema_supports_postgres_ready_tables_on_sqlite(self):
         with tempfile.TemporaryDirectory() as temporary:

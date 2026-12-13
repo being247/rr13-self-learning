@@ -15,12 +15,12 @@ RR13 uses the Windows VPS for MT5, the EA and the market-data bridge. Ubuntu sto
 
 | Input | Value or source |
 | --- | --- |
-| `SymbolsToTrade` | Exact comma-separated Exness names, up to eight; for example `BTCUSDm,ETHUSDm,XAUUSDm,USOILm`. Use only names shown in MT5 Market Watch. |
+| `SymbolsToTrade` | Comma-separated broker names or unambiguous base symbols, up to eight; for example `BTCUSD,ETHUSD,XAUUSD,USOIL`. The EA resolves a unique broker suffix such as `m`; if multiple matches exist, enter the exact Market Watch symbol. |
 | `TF` | The execution timeframe. `PERIOD_CURRENT` uses the attached chart timeframe. The learner stores separate results for each available timeframe. |
 | `StartEnabled` | `false` for startup; start manually in Telegram after checking readiness. |
 | `UseSMC` / `UseSMCLimit` | `true` / `true` for the intended SMC limit-order setup. |
 | `UseLondonBreakout`, `UseTrendPullback`, `UseEMACross`, `UseScalper` | `false` for SMC-only mode. |
-| `UseAIGate` | `true`; this keeps an unvalidated or stale SMC direction blocked. |
+| `UseAIGate` | `true`; a fresh valid Ubuntu score may filter a direction. If the score service is unavailable, stale, misconfigured, or returns an invalid response, the EA uses its local SMC and risk checks. |
 | `ScoreAPIUrl` | `https://169-58-149-237.sslip.io/api/scores` |
 | `ScoreAPIToken` | Copy from the RR13 Telegram dashboard's API keys page. Keep private. |
 | `ChartAPIUrl` | `https://169-58-149-237.sslip.io/api/charts/attach` |
@@ -38,7 +38,7 @@ Use conservative `RiskPercent` and `MaxPortfolioRiskPercent` values suitable for
 - Confirm MT5 is logged in to the intended account, AutoTrading is enabled, and the EA smile/status is healthy.
 - Check the single bridge console for an MT5 connection and the expected symbol list. Successful `POST /api/bars` responses mean candles reached Ubuntu; they do not mean a trade was placed.
 - In the private Telegram dashboard, use **Live trades** for broker positions/history and **Backtested Data** for simulated historical holdout trades. Do not combine their counts or P/L.
-- Check Status in Telegram for the AI validation gate. If it says missing, stale, or unapproved, leave the gate on and investigate data/history instead of overriding it.
+- Check Status in Telegram for Ubuntu score freshness. When unavailable, the EA may still place locally qualified SMC orders after all local risk and broker checks pass; diagnose connectivity separately.
 
 ### Weekly
 
@@ -55,4 +55,4 @@ Use conservative `RiskPercent` and `MaxPortfolioRiskPercent` values suitable for
 
 ## What the backtested section records
 
-Every new completed walk-forward run is saved with the broker-bar dataset fingerprint, pair, timeframe, parameter set, 20% chronological holdout metrics, readiness state, and each filled, closed simulated trade's signal/fill/close time, direction, entry, stop, target, exit, result in R and close reason. The simulation is not a forward paper account and does not model every live execution cost. The database keeps old runs; source-control backups cover code, not that live database.
+Every new completed walk-forward run is saved with the broker-bar dataset fingerprint, pair, timeframe, parameter set, 20% chronological holdout metrics, readiness state, and every simulated limit setup. Setup records include fills and outcomes, expiries, price invalidations, replacement cancellations, and orders still open or pending at the holdout boundary. Performance statistics count only filled orders that reached their simulated stop or target. The simulation is not a forward paper account and does not model every live execution cost. The database keeps old runs; source-control backups cover code, not that live database.

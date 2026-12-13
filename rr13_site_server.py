@@ -271,9 +271,14 @@ def backtests(request: Request):
             "config": metrics.get("config", {}), "oos": metrics.get("oos", {}),
             "oos_long": metrics.get("oos_long", {}), "oos_short": metrics.get("oos_short", {}),
             "trades": metrics.get("backtested_trades", []),
+            "setups": metrics.get("backtested_trades", []),
             "summary_only": row["dataset_version"] == "summary_only",
         }
-        result["trade_count_logged"] = len(result["trades"])
+        result["setup_count_logged"] = len(result["trades"])
+        result["trade_count_logged"] = sum(
+            1 for item in result["trades"]
+            if isinstance(item, dict) and item.get("status", item.get("outcome")) in {"win", "loss"}
+        )
         results.append(result)
     return {"results": results, "total": int(total_row["n"]),
             "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}

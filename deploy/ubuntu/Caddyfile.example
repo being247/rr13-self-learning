@@ -9,6 +9,15 @@ rr13.example.com {
     handle /api/bars {
         reverse_proxy 127.0.0.1:8787
     }
+    handle /api/external-bars {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle /api/external-ticks {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle /api/instruments/spec {
+        reverse_proxy 127.0.0.1:8787
+    }
     handle /api/status {
         reverse_proxy 127.0.0.1:8787
     }
@@ -35,6 +44,11 @@ rr13.online, www.rr13.online {
         reverse_proxy 127.0.0.1:8092
     }
     handle /api/credentials {
+        reverse_proxy 127.0.0.1:8092
+    }
+    # Private dashboard backtests are protected by the site's session cookie.
+    # Anonymous requests receive HTTP 401 from rr13_site_server.
+    handle /api/backtests {
         reverse_proxy 127.0.0.1:8092
     }
     handle /api/public-performance {

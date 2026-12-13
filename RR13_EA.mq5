@@ -281,24 +281,26 @@ bool InitializeSymbols()
    {
       StringTrimLeft(requested[i]); StringTrimRight(requested[i]);
       if(requested[i] == "") continue;
+      string brokerSymbol = ResolveScannerSymbol(requested[i]);
+      if(brokerSymbol == "")
+      {
+         Print("RR13 scanner skipped unavailable or ambiguous broker symbol: ", requested[i],
+               " (use the exact name shown in Market Watch if it has multiple suffix matches)");
+         continue;
+      }
       bool duplicate = false;
       for(int j = 0; j < ArraySize(g_symbols); j++)
-         if(g_symbols[j].symbol == requested[i]) duplicate = true;
+         if(g_symbols[j].symbol == brokerSymbol) duplicate = true;
       if(duplicate) continue;
       if(ArraySize(g_symbols) >= 8)
       {
          Print("RR13 scanner supports at most 8 symbols; ignoring: ", requested[i]);
          continue;
       }
-      if(!SymbolSelect(requested[i], true))
-      {
-         Print("RR13 scanner skipped unknown/unavailable broker symbol: ", requested[i]);
-         continue;
-      }
       int k = ArraySize(g_symbols);
       if(ArrayResize(g_symbols, k + 1) != k + 1) return false;
-      g_symbols[k].symbol = requested[i];
-      g_symbols[k].atrHandle = iATR(requested[i], g_tf, ATRPeriod);
+      g_symbols[k].symbol = brokerSymbol;
+      g_symbols[k].atrHandle = iATR(brokerSymbol, g_tf, ATRPeriod);
       g_symbols[k].lastBar = 0;
       g_symbols[k].configUpdated = 0;
       g_symbols[k].swingLen = SMC_SwingLen;
@@ -313,13 +315,49 @@ bool InitializeSymbols()
       g_symbols[k].ob.active = false;
       if(g_symbols[k].atrHandle == INVALID_HANDLE)
       {
-         Print("RR13 scanner could not create ATR for ", requested[i], " ", TFName(g_tf));
+         Print("RR13 scanner could not create ATR for ", brokerSymbol, " ", TFName(g_tf));
          ArrayResize(g_symbols, k);
          continue;
       }
-      Print("RR13 scanner enabled ", requested[i], " ", TFName(g_tf));
+      Print("RR13 scanner enabled ", brokerSymbol, " ", TFName(g_tf), " (requested as ", requested[i], ")");
    }
    return ArraySize(g_symbols) > 0;
+}
+
+string NormalizeScannerSymbol(const string value)
+{
+   string upper = value;
+   StringToUpper(upper);
+   string normalized = "";
+   for(int i = 0; i < StringLen(upper); i++)
+   {
+      ushort ch = StringGetCharacter(upper, i);
+      if((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+         normalized += ShortToString(ch);
+   }
+   return normalized;
+}
+
+string ResolveScannerSymbol(const string requested)
+{
+   // Exact broker spelling always wins.
+   if(SymbolSelect(requested, true)) return requested;
+   string key = NormalizeScannerSymbol(requested);
+   if(key == "") return "";
+   string selected = "";
+   int matches = 0;
+   int total = SymbolsTotal(false); // Search all broker symbols, including ones not in Market Watch.
+   for(int i = 0; i < total; i++)
+   {
+      string candidate = SymbolName(i, false);
+      string normalized = NormalizeScannerSymbol(candidate);
+      if(StringLen(normalized) == StringLen(key) ||
+         (StringFind(normalized, key) != 0 && StringFind(key, normalized) != 0)) continue;
+      selected = candidate;
+      matches++;
+   }
+   if(matches != 1) return "";
+   return SymbolSelect(selected, true) ? selected : "";
 }
 
 bool IsManagedSymbol(const string symbol)
@@ -1145,8 +1183,8 @@ bool AIAllows(const string brokerSymbol, bool isBuy, string &note)
    if(!S_aiGate || IsTester()) return true;
    string expectedSymbol = brokerSymbol;
    StringReplace(expectedSymbol, "/", "");
-    if(ScoreAPIUrl == "") { note = "SMC gate: Ubuntu score URL is missing"; return false; }
-    if(ScoreAPIToken == "") { note = "SMC gate: Ubuntu score token is missing"; return false; }
+    if(ScoreAPIUrl == "") { note = "Ubuntu score service is not configured; local SMC qualification used"; return true; }
+    if(ScoreAPIToken == "") { note = "Ubuntu score service has no token; local SMC qualification used"; return true; }
     string url = ScoreAPIUrl + (StringFind(ScoreAPIUrl, "?") >= 0 ? "&" : "?")
                + "symbol=" + expectedSymbol + "&base_tf=" + TFName(g_tf);
     string headers = "Authorization: Bearer " + ScoreAPIToken + "\r\nAccept: application/json\r\n";
@@ -1157,8 +1195,8 @@ bool AIAllows(const string brokerSymbol, bool isBuy, string &note)
     int status = WebRequest("GET", url, headers, 5000, requestData, response, responseHeaders);
     if(status != 200)
     {
-       note = StringFormat("SMC gate: Ubuntu score unavailable (HTTP %d, error %d)", status, GetLastError());
-       return false;
+       note = StringFormat("Ubuntu score unavailable (HTTP %d, error %d); local SMC qualification used", status, GetLastError());
+       return true;
     }
     string json = CharArrayToString(response, 0, -1, CP_UTF8);
     string version = JsonStr(json, "version");
@@ -1170,9 +1208,9 @@ bool AIAllows(const string brokerSymbol, bool isBuy, string &note)
     string shortText = JsonStr(json, "p_short");
     string longThresholdText = JsonStr(json, "thr_long");
     string shortThresholdText = JsonStr(json, "thr_short");
-    if(version != "RR13AI1") { note = "SMC gate: incompatible Ubuntu validation protocol"; return false; }
-    if(scoreSymbol != expectedSymbol) { note = "SMC gate: score symbol mismatch"; return false; }
-    if(baseTf != TFName(g_tf)) { note = "SMC gate: score timeframe mismatch"; return false; }
+    if(version != "RR13AI1") { note = "Ubuntu score protocol unavailable; local SMC qualification used"; return true; }
+    if(scoreSymbol != expectedSymbol) { note = "Ubuntu score symbol mismatch; local SMC qualification used"; return true; }
+    if(baseTf != TFName(g_tf)) { note = "Ubuntu score timeframe mismatch; local SMC qualification used"; return true; }
    datetime nowUtc = TimeGMT();
    datetime generated = (datetime)StringToInteger(generatedText);
    datetime barTime = (datetime)StringToInteger(barText);
@@ -1180,16 +1218,16 @@ bool AIAllows(const string brokerSymbol, bool isBuy, string &note)
    long generatedAge = (long)nowUtc - (long)generated;
    long barAge = (long)nowUtc - (long)barTime;
    if(generated <= 0 || barTime <= 0 || generatedAge < -60 || generatedAge > maxAge || barAge < 0 || barAge > maxAge)
-    { note = "SMC gate: Ubuntu validation is stale or clock is out of sync"; return false; }
+    { note = "Ubuntu score is stale or clock is out of sync; local SMC qualification used"; return true; }
    double pLong = StringToDouble(longText);
    double pShort = StringToDouble(shortText);
    double tLong = StringToDouble(longThresholdText);
    double tShort = StringToDouble(shortThresholdText);
    if(pLong < 0 || pLong > 1 || pShort < 0 || pShort > 1 || tLong < 0 || tLong > 1 || tShort < 0 || tShort > 1)
-    { note = "SMC gate: invalid Ubuntu validation values"; return false; }
+    { note = "Ubuntu score is invalid; local SMC qualification used"; return true; }
    double prob = isBuy ? pLong : pShort;
    double thr  = (AIThresholdOverride > 0) ? AIThresholdOverride : (isBuy ? tLong : tShort);
-    if(thr <= 0) { note = "SMC gate: Ubuntu validation has not approved this direction"; return false; }
+    if(thr <= 0) { note = "Ubuntu has no ready score for this direction; local SMC qualification used"; return true; }
     note = StringFormat("SMC validation %.0f%%, threshold %.0f%%", 100*prob, 100*thr);
    return prob >= thr;
 }

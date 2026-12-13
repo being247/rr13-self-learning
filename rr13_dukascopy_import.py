@@ -199,7 +199,7 @@ def _upload_ticks(url: str, token: str, instrument: str, mapped_symbol: str,
 
 
 def import_one(canonical: str, start: date, output: Path, cache: Path, api: str,
-               token: str, node_bin: str, include_ticks: bool = True):
+               token: str, node_bin: str, include_raw_ticks: bool = False):
     config = CONFIG["instruments"][canonical]
     instrument = config["dukascopy_id"]
     source_mode = config["dukascopy_source_mode"]
@@ -214,14 +214,18 @@ def import_one(canonical: str, start: date, output: Path, cache: Path, api: str,
     sides = {"bid": [], "ask": []}
     periods = list(month_ranges(start, end))
     tick_files = []
-    if source_mode == "ticks_to_m1" or include_ticks:
+    # Crypto instruments in this catalogue publish tick history rather than
+    # M1 candles, so observed ticks are needed to build M1. For native-candle
+    # instruments, do not download bulky ticks unless explicitly requested.
+    if source_mode == "ticks_to_m1" or include_raw_ticks:
         for month_start, month_end in periods:
             # Tick CSV contains both bid and ask; -p is ignored for tick mode.
             tick_files.append(run_download(instrument, "tick", "bid", month_start, month_end,
                                            output, cache, node_bin))
-        tick_count = _upload_ticks(api.rstrip("/"), token, instrument, canonical,
-                                   tick_files, metadata, version)
-        print(f"Stored {canonical} raw tick records: {tick_count}", flush=True)
+        if include_raw_ticks:
+            tick_count = _upload_ticks(api.rstrip("/"), token, instrument, canonical,
+                                       tick_files, metadata, version)
+            print(f"Stored {canonical} raw tick records: {tick_count}", flush=True)
     if source_mode == "ticks_to_m1":
         for side in ("bid", "ask"):
             sides[side] = _read_ticks_to_minutes(tick_files, side)
@@ -257,8 +261,8 @@ def main() -> int:
                         help="Ubuntu feed API base URL")
     parser.add_argument("--token", default=os.environ.get("RR13_FEED_TOKEN", ""))
     parser.add_argument("--node-bin", default="npx", help="Node package runner; requires Node.js 20+")
-    parser.add_argument("--skip-ticks", action="store_true",
-                        help="skip raw ticks for native-candle instruments; the default downloads them where available")
+    parser.add_argument("--include-raw-ticks", action="store_true",
+                        help="also retain raw tick files and upload ticks when available; this requires much more disk space")
     args = parser.parse_args()
     if args.years < 2:
         parser.error("The project baseline requires at least two years; --years must be >= 2")
@@ -270,7 +274,7 @@ def main() -> int:
         print(f"Importing {canonical}; external prices remain separate from Exness bars.", flush=True)
         try:
             import_one(canonical, start, args.output, args.cache, args.api, args.token,
-                       args.node_bin, include_ticks=not args.skip_ticks)
+                       args.node_bin, include_raw_ticks=args.include_raw_ticks)
         except (OSError, ValueError, subprocess.CalledProcessError, urllib.error.URLError) as exc:
             print(f"Import failed for {canonical}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             return 1

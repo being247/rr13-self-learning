@@ -113,6 +113,22 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
     trade_log: list[dict] = []
     wins = 0
     i = start
+    def record_setup(setup: dict, index: int, status: str, reason: str):
+        if not record_trades:
+            return
+        direction = "buy" if setup["direction"] == 1 else "sell"
+        filled_at = setup.get("filled")
+        trade_log.append({
+            "signal_time": int(df.time.iloc[setup["born"]].timestamp()),
+            "opened_at": int(df.time.iloc[filled_at].timestamp()) if filled_at is not None else None,
+            "closed_at": int(df.time.iloc[index].timestamp()) if status in ("win", "loss") else None,
+            "updated_at": int(df.time.iloc[index].timestamp()),
+            "direction": direction, "entry_price": float(setup["entry"]),
+            "stop_loss": float(setup["sl"]), "take_profit": float(setup["tp"]),
+            "exit_price": None, "outcome": status, "status": status,
+            "outcome_r": None, "close_reason": reason,
+            "duration_bars": int(index - filled_at) if filled_at is not None else int(index - setup["born"]),
+        })
     def record_close(position: dict, index: int, outcome: float, hit_sl: bool):
         if not record_trades:
             return
@@ -121,12 +137,14 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
             "signal_time": int(df.time.iloc[position["born"]].timestamp()),
             "opened_at": int(df.time.iloc[filled_at].timestamp()),
             "closed_at": int(df.time.iloc[index].timestamp()),
+            "updated_at": int(df.time.iloc[index].timestamp()),
             "direction": "buy" if position["direction"] == 1 else "sell",
             "entry_price": float(position["entry"]),
             "stop_loss": float(position["sl"]),
             "take_profit": float(position["tp"]),
             "exit_price": float(position["sl"] if hit_sl else position["tp"]),
             "outcome": "loss" if hit_sl else "win",
+            "status": "loss" if hit_sl else "win",
             "outcome_r": float(outcome),
             "close_reason": "stop_loss" if hit_sl else "take_profit",
             "duration_bars": int(index - filled_at),
@@ -152,6 +170,8 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
             invalid = (c[i] < p["sl"]) if p["direction"] == 1 else (c[i] > p["sl"])
             expired = i - p["born"] > params["age"]
             if invalid or expired:
+                record_setup(p, i, "invalidated" if invalid else "expired",
+                             "price_invalidated_before_fill" if invalid else "limit_expired_unfilled")
                 pending = None
             else:
                 # Buy limits trigger on Ask; sell limits trigger on Bid. The feed
@@ -173,7 +193,9 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
 
         event = events.get(i)
         if event is not None and position is None:
-            pending = None  # A newer valid SMC setup replaces the resting limit order.
+            if pending is not None:
+                record_setup(pending, i, "cancelled", "replaced_by_newer_smc_setup")
+                pending = None
             direction, ob_hi, ob_lo, a = event
             entry = ob_hi if direction == 1 else ob_lo
             sl = ob_lo - a * params["buffer"] if direction == 1 else ob_hi + a * params["buffer"]
@@ -183,6 +205,10 @@ def simulate(df: pd.DataFrame, atr: np.ndarray, events: dict, params: dict,
                 pending = {"direction": direction, "entry": entry, "sl": sl, "tp": tp,
                            "risk": risk, "born": i}
         i += 1
+    if position is not None:
+        record_setup(position, end - 1, "open_at_end", "holdout_ended_before_exit")
+    elif pending is not None:
+        record_setup(pending, end - 1, "unfilled_at_end", "holdout_ended_before_fill_or_expiry")
     total = len(trades)
     rsum = float(sum(trades))
     gross_win = sum(x for x in trades if x > 0)
