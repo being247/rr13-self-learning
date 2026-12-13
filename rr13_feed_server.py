@@ -125,4 +125,3 @@ def selection(authorization: Annotated[str | None, Header()] = None):
         return {"selected_symbols": symbols, "updated_utc": updated}
     except (OSError, sqlite3.Error, ValueError) as exc:
         raise HTTPException(status_code=503, detail="Pair selection unavailable") from exc
-

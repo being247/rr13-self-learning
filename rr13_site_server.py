@@ -258,4 +258,3 @@ async def chart_detach(payload: ChartPing, authorization: Annotated[str | None, 
 
 if SITE_DIR.is_dir():
     app.mount("/", StaticFiles(directory=SITE_DIR, html=True), name="site")
-
