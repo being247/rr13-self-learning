@@ -3,13 +3,14 @@
 //| Attached-chart history registration, validated SMC limit orders,  |
 //| risk controls, Telegram status, and a local HTML dashboard.        |
 //+------------------------------------------------------------------+
-#property version   "3.30"
-#property description "Multi-timeframe SMC limit-order EA with Ubuntu validation and portfolio risk controls."
+#property version   "3.40"
+#property description "Multi-symbol SMC scanner with Ubuntu validation and account-wide portfolio risk controls."
 #include <Trade/Trade.mqh>
 
 //=== Inputs (defaults - most can be changed live from Telegram) =====
 input group "General"
-input ENUM_TIMEFRAMES TF          = PERIOD_CURRENT; // Current chart timeframe; attach one EA per active timeframe
+input ENUM_TIMEFRAMES TF          = PERIOD_CURRENT; // This scanner timeframe is used for every listed symbol
+input string          SymbolsToTrade = "BTCUSDm";   // Up to 8 comma-separated exact broker symbols; all use TF
 input ulong           MagicNumber = 130013;
 input bool            StartEnabled = false;    // Start trading as soon as EA loads?
 
@@ -124,6 +125,16 @@ input string DashboardURL      = "";   // Optional public link if you host the f
 #define NMAIN  4   // 0-3 run on the main timeframe; 4 is the scalper
 struct NewsItem   { datetime t; string cur; string name; };
 struct OrderBlock { int dir; double hi; double lo; datetime born; bool active; };
+struct SymbolState
+{
+   string symbol;
+   int atrHandle;
+   datetime lastBar;
+   datetime configUpdated;
+   int swingLen, lookback, maxAge;
+   double slBufferATR, maxSLATR;
+   OrderBlock ob;
+};
 struct Stats
 {
    int    total, wins;
@@ -146,6 +157,8 @@ OrderBlock g_ob;
 int        hS_Fast = INVALID_HANDLE, hS_Slow = INVALID_HANDLE, hS_ATR = INVALID_HANDLE, hS_Trend = INVALID_HANDLE;
 datetime   g_lastScalpBar = 0, g_lastScalpEntry = 0, g_scalpNotified = 0;
 datetime   g_lastChartPingLocal = 0;
+SymbolState g_symbols[];
+int        g_configCursor = 0;
 int        g_smcSwingLen = 3, g_smcLookback = 120, g_smcMaxAgeBars = 30;
 double     g_smcSLBufferATR = 0.2, g_smcMaxSLATR = 3.0;
 ENUM_TIMEFRAMES S_scalpTF;
@@ -174,22 +187,22 @@ bool IsChartMagic(long value)
 {
    return value == (long)ChartMagic() || (g_tf == PERIOD_M15 && value == (long)MagicNumber);
 }
-uint SymbolKeyHash()
+uint SymbolKeyHash(const string symbol)
 {
    uint hash = 2166136261;
-   for(int i = 0; i < StringLen(_Symbol); i++)
-      hash = (hash ^ (uint)StringGetCharacter(_Symbol, i)) * 16777619;
+   for(int i = 0; i < StringLen(symbol); i++)
+      hash = (hash ^ (uint)StringGetCharacter(symbol, i)) * 16777619;
    return hash;
 }
-string SMCSetupKey(datetime born)
+string SMCSetupKey(const string symbol, datetime born)
 {
    return "R13S_" + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + "_" +
-          IntegerToString((long)SymbolKeyHash()) + "_" + IntegerToString((int)g_tf) + "_" +
+          IntegerToString((long)SymbolKeyHash(symbol)) + "_" + IntegerToString((int)g_tf) + "_" +
           IntegerToString((long)born);
 }
-bool ClaimSMCSetup(datetime born)
+bool ClaimSMCSetup(const string symbol, datetime born)
 {
-   string key = SMCSetupKey(born);
+   string key = SMCSetupKey(symbol, born);
    if(!GlobalVariableCheck(key)) GlobalVariableTemp(key);
    if(!GlobalVariableCheck(key)) return false;
    double now = (double)TimeLocal();
@@ -197,7 +210,7 @@ bool ClaimSMCSetup(datetime born)
    GlobalVariableSet(key, now); // retain the claim across a terminal restart
    return true;
 }
-void ReleaseSMCSetup(datetime born) { GlobalVariableDel(SMCSetupKey(born)); }
+void ReleaseSMCSetup(const string symbol, datetime born) { GlobalVariableDel(SMCSetupKey(symbol, born)); }
 
 bool LoadB(const string k, bool def)
 {
@@ -256,7 +269,78 @@ void SetTrading(bool on)
    if(!on) CancelPending();
 }
 
-//=== Chart registration: request history only while this EA is attached ===
+bool InitializeSymbols()
+{
+   string requested[];
+   string spec = SymbolsToTrade;
+   StringTrimLeft(spec); StringTrimRight(spec);
+   if(spec == "") spec = _Symbol;
+   int n = StringSplit(spec, StringGetCharacter(",", 0), requested);
+   if(n <= 0) return false;
+   for(int i = 0; i < n; i++)
+   {
+      StringTrimLeft(requested[i]); StringTrimRight(requested[i]);
+      if(requested[i] == "") continue;
+      bool duplicate = false;
+      for(int j = 0; j < ArraySize(g_symbols); j++)
+         if(g_symbols[j].symbol == requested[i]) duplicate = true;
+      if(duplicate) continue;
+      if(ArraySize(g_symbols) >= 8)
+      {
+         Print("RR13 scanner supports at most 8 symbols; ignoring: ", requested[i]);
+         continue;
+      }
+      if(!SymbolSelect(requested[i], true))
+      {
+         Print("RR13 scanner skipped unknown/unavailable broker symbol: ", requested[i]);
+         continue;
+      }
+      int k = ArraySize(g_symbols);
+      if(ArrayResize(g_symbols, k + 1) != k + 1) return false;
+      g_symbols[k].symbol = requested[i];
+      g_symbols[k].atrHandle = iATR(requested[i], g_tf, ATRPeriod);
+      g_symbols[k].lastBar = 0;
+      g_symbols[k].configUpdated = 0;
+      g_symbols[k].swingLen = SMC_SwingLen;
+      g_symbols[k].lookback = SMC_Lookback;
+      g_symbols[k].maxAge = SMC_OBMaxAgeBars;
+      g_symbols[k].slBufferATR = SMC_SLBufferATR;
+      g_symbols[k].maxSLATR = SMC_MaxSLATR;
+      g_symbols[k].ob.dir = 0;
+      g_symbols[k].ob.hi = 0;
+      g_symbols[k].ob.lo = 0;
+      g_symbols[k].ob.born = 0;
+      g_symbols[k].ob.active = false;
+      if(g_symbols[k].atrHandle == INVALID_HANDLE)
+      {
+         Print("RR13 scanner could not create ATR for ", requested[i], " ", TFName(g_tf));
+         ArrayResize(g_symbols, k);
+         continue;
+      }
+      Print("RR13 scanner enabled ", requested[i], " ", TFName(g_tf));
+   }
+   return ArraySize(g_symbols) > 0;
+}
+
+bool IsManagedSymbol(const string symbol)
+{
+   for(int i = 0; i < ArraySize(g_symbols); i++)
+      if(g_symbols[i].symbol == symbol) return true;
+   return false;
+}
+string PrimarySymbol()
+{
+   return ArraySize(g_symbols) > 0 ? g_symbols[0].symbol : _Symbol;
+}
+string ScannerSymbolsText()
+{
+   string out = "";
+   for(int i = 0; i < ArraySize(g_symbols); i++)
+      out += (i == 0 ? "" : ", ") + g_symbols[i].symbol;
+   return out;
+}
+
+//=== Chart registration: request history for each scanner symbol ===
 bool RegisterChart(const bool detach=false)
 {
    if(IsTester()) return true;
@@ -270,27 +354,32 @@ bool RegisterChart(const bool detach=false)
    {
       StringReplace(url, "/attach", "/detach");
    }
-   string body = StringFormat("{\"symbol\":\"%s\",\"base_tf\":\"%s\"}", _Symbol, TFName(g_tf));
-   char request[];
-   int bytes = StringToCharArray(body, request, 0, WHOLE_ARRAY, CP_UTF8);
-   if(bytes > 0) ArrayResize(request, bytes - 1);
-   char response[];
-   string responseHeaders;
+   bool allOk = true;
    string headers = "Authorization: Bearer " + ChartAPIToken + "\r\nContent-Type: application/json\r\n";
-   ResetLastError();
-   int status = WebRequest("POST", url, headers, 5000, request, response, responseHeaders);
-   if(status != 200)
+   for(int i = 0; i < ArraySize(g_symbols); i++)
    {
-      if(!detach) Print("RR13 chart registration failed: HTTP ", status, ", MT5 error ", GetLastError());
-      return false;
+      string body = StringFormat("{\"symbol\":\"%s\",\"base_tf\":\"%s\"}", g_symbols[i].symbol, TFName(g_tf));
+      char request[];
+      int bytes = StringToCharArray(body, request, 0, WHOLE_ARRAY, CP_UTF8);
+      if(bytes > 0) ArrayResize(request, bytes - 1);
+      char response[];
+      string responseHeaders;
+      ResetLastError();
+      int status = WebRequest("POST", url, headers, 5000, request, response, responseHeaders);
+      if(status != 200)
+      {
+         allOk = false;
+         if(!detach) Print("RR13 chart registration failed for ", g_symbols[i].symbol,
+                           ": HTTP ", status, ", MT5 error ", GetLastError());
+      }
    }
-   return true;
+   return allOk;
 }
 
-bool RefreshSMCConfig()
+bool RefreshSMCConfig(const int index)
 {
-   if(IsTester() || ScoreAPIUrl == "" || ScoreAPIToken == "") return false;
-   string symbol = _Symbol;
+   if(IsTester() || index < 0 || index >= ArraySize(g_symbols) || ScoreAPIUrl == "" || ScoreAPIToken == "") return false;
+   string symbol = g_symbols[index].symbol;
    StringReplace(symbol, "/", "");
    string url = ScoreAPIUrl + (StringFind(ScoreAPIUrl, "?") >= 0 ? "&" : "?")
               + "symbol=" + symbol + "&base_tf=" + TFName(g_tf);
@@ -309,11 +398,12 @@ bool RefreshSMCConfig()
    double buffer = StringToDouble(JsonStr(json, "smc_sl_buffer_atr"));
    double maxSL = StringToDouble(JsonStr(json, "smc_max_sl_atr"));
    if(swing < 1 || lookback < 20 || age < 1 || buffer < 0 || maxSL <= 0) return false;
-   g_smcSwingLen = swing;
-   g_smcLookback = lookback;
-   g_smcMaxAgeBars = age;
-   g_smcSLBufferATR = buffer;
-   g_smcMaxSLATR = maxSL;
+   g_symbols[index].swingLen = swing;
+   g_symbols[index].lookback = lookback;
+   g_symbols[index].maxAge = age;
+   g_symbols[index].slBufferATR = buffer;
+   g_symbols[index].maxSLATR = maxSL;
+   g_symbols[index].configUpdated = TimeLocal();
    return true;
 }
 
@@ -363,9 +453,11 @@ int OnInit()
       DailyLossPercent <= 0 || DailyLossPercent > 10.0 || RewardRatio < 3.0)
    { Print("Risk must be 1-5%, portfolio risk at most 8%, daily protection at most 10%, and reward ratio at least 1:3."); return INIT_PARAMETERS_INCORRECT; }
 
-   hATR    = iATR(_Symbol, g_tf, ATRPeriod);
-   if(hATR == INVALID_HANDLE)
-      return INIT_FAILED;
+   if(!InitializeSymbols())
+   {
+      Print("RR13 scanner has no usable symbols. Enter up to 8 exact broker symbol names in SymbolsToTrade.");
+      return INIT_PARAMETERS_INCORRECT;
+   }
 
    trade.SetExpertMagicNumber(ChartMagic());
    trade.SetDeviationInPoints(20);
@@ -376,7 +468,7 @@ int OnInit()
    g_smcMaxAgeBars = SMC_OBMaxAgeBars;
    g_smcSLBufferATR = SMC_SLBufferATR;
    g_smcMaxSLATR = SMC_MaxSLATR;
-   RefreshSMCConfig();
+   for(int i = 0; i < ArraySize(g_symbols); i++) RefreshSMCConfig(i);
    if(!IsTester())
    {
       EventSetTimer(1);
@@ -393,6 +485,8 @@ void OnDeinit(const int reason)
 {
    RegisterChart(true);
    EventKillTimer();
+   for(int i = 0; i < ArraySize(g_symbols); i++)
+      if(g_symbols[i].atrHandle != INVALID_HANDLE) IndicatorRelease(g_symbols[i].atrHandle);
    IndicatorRelease(hFast);  IndicatorRelease(hSlow); IndicatorRelease(hATR);
    IndicatorRelease(hEMA200); IndicatorRelease(hRSI);
    ScalpRelease();
@@ -422,7 +516,12 @@ void OnTimer()
       RegisterChart(false);
       g_lastChartPingLocal = TimeLocal();
    }
-   if(!IsTester() && g_timerTicks % 30 == 0) RefreshSMCConfig();
+   if(!IsTester() && g_timerTicks % 5 == 0 && ArraySize(g_symbols) > 0)
+   {
+      int index = g_configCursor % ArraySize(g_symbols);
+      RefreshSMCConfig(index);
+      g_configCursor = (index + 1) % ArraySize(g_symbols);
+   }
    if(TgToken != "" && g_timerTicks % (long)MathMax(1, TgPollSeconds) == 0)
    {
       double lease = 0.0;
@@ -441,6 +540,7 @@ void OnTimer()
    }
    UpdateNews();
    RiskGuard();
+   ScanAllSymbols();
    if(g_timerTicks % 30 == 0) CheckScalpTarget();
    if(UseDashboard && g_timerTicks % (long)MathMax(1, DashboardSeconds) == 0) WriteDashboard();
 }
@@ -448,13 +548,23 @@ void OnTimer()
 //=== Position helpers ===============================================
 bool IsMine()
 {
-   return PositionGetString(POSITION_SYMBOL) == _Symbol &&
+   return IsManagedSymbol(PositionGetString(POSITION_SYMBOL)) &&
           IsChartMagic(PositionGetInteger(POSITION_MAGIC));
 }
 
 bool IsMyOrder()   // call after a pending order is selected
 {
-   return OrderGetString(ORDER_SYMBOL) == _Symbol && IsChartMagic(OrderGetInteger(ORDER_MAGIC));
+   return IsManagedSymbol(OrderGetString(ORDER_SYMBOL)) && IsChartMagic(OrderGetInteger(ORDER_MAGIC));
+}
+
+void CancelPendingFor(const string symbol)
+{
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong t = OrderGetTicket(i);
+      if(t == 0 || !IsMyOrder() || OrderGetString(ORDER_SYMBOL) != symbol) continue;
+      if(!trade.OrderDelete(t)) Print("Cancel pending failed: ", trade.ResultRetcodeDescription());
+   }
 }
 
 void CancelPending()
@@ -468,13 +578,13 @@ void CancelPending()
 }
 
 // Cancel resting SMC orders once price closes through their stop (setup invalidated)
-void CheckPendingSMC()
+void CheckPendingSMC(const string symbol)
 {
-   double c1 = iClose(_Symbol, g_tf, 1);
+   double c1 = iClose(symbol, g_tf, 1);
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong t = OrderGetTicket(i);
-      if(t == 0 || !IsMyOrder()) continue;
+      if(t == 0 || !IsMyOrder() || OrderGetString(ORDER_SYMBOL) != symbol) continue;
       long type = OrderGetInteger(ORDER_TYPE);
       double sl = OrderGetDouble(ORDER_SL);
       if((type == ORDER_TYPE_BUY_LIMIT && c1 < sl) || (type == ORDER_TYPE_SELL_LIMIT && c1 > sl))
@@ -488,9 +598,11 @@ string PendingText()
    {
       ulong t = OrderGetTicket(i);
       if(t == 0 || !IsMyOrder()) continue;
+      string symbol = OrderGetString(ORDER_SYMBOL);
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
       return "<p>Pending " + (OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_BUY_LIMIT ? "buy" : "sell") + " limit at "
-           + DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN), _Digits) + " (SL " + DoubleToString(OrderGetDouble(ORDER_SL), _Digits)
-           + ", TP " + DoubleToString(OrderGetDouble(ORDER_TP), _Digits) + ")</p>";
+           + symbol + " " + DoubleToString(OrderGetDouble(ORDER_PRICE_OPEN), digits) + " (SL " + DoubleToString(OrderGetDouble(ORDER_SL), digits)
+           + ", TP " + DoubleToString(OrderGetDouble(ORDER_TP), digits) + ")</p>";
    }
    return "";
 }
@@ -580,11 +692,11 @@ double PortfolioOpenRiskPercent(bool &unknown)
    return 100.0 * money / equity;
 }
 
-double CalcLots(double entry, double stop, bool isBuy, double riskPct)
+double CalcLots(const string symbol, double entry, double stop, bool isBuy, double riskPct)
 {
-   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
-   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
-   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+   double minLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX);
    if(step <= 0 || minLot <= 0 || entry <= 0 || stop <= 0) return 0;
    bool unknown = false;
    double currentPct = PortfolioOpenRiskPercent(unknown);
@@ -600,7 +712,7 @@ double CalcLots(double entry, double stop, bool isBuy, double riskPct)
    }
    double lossPerLot = 0;
    ENUM_ORDER_TYPE side = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-   if(!OrderCalcProfit(side, _Symbol, 1.0, entry, stop, lossPerLot))
+   if(!OrderCalcProfit(side, symbol, 1.0, entry, stop, lossPerLot))
    { Print("OrderCalcProfit could not value this contract; entry skipped."); return 0; }
    lossPerLot = MathAbs(MathMin(0, lossPerLot));
    if(lossPerLot <= 0) return 0;
@@ -624,12 +736,15 @@ int StratFromComment(const string c)
 void ManagePositions()
 {
    if(!S_be && !S_trail) return;
-   double minStops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong t = PositionGetTicket(i);
       if(t == 0 || !IsMine()) continue;
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      double minStops = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
       double open  = PositionGetDouble(POSITION_PRICE_OPEN);
       double sl    = PositionGetDouble(POSITION_SL);
       double tp    = PositionGetDouble(POSITION_TP);
@@ -638,14 +753,14 @@ void ManagePositions()
       double R = MathAbs(tp - open) / (IsScalpPos() ? ScalpRR : RewardRatio);   // original risk, recovered from the fixed TP
       if(R <= 0) continue;
 
-      double price  = isBuy ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      double price  = isBuy ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
       double profit = isBuy ? price - open : open - price;
       double newSL  = sl;
 
       if(S_be && profit >= BE_TriggerR * R)
       {
-         double spreadPoints = (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
-         double beOffset = (spreadPoints + BE_ExtraCostPoints) * _Point;
+         double spreadPoints = (double)SymbolInfoInteger(symbol, SYMBOL_SPREAD);
+         double beOffset = (spreadPoints + BE_ExtraCostPoints) * point;
          double be = isBuy ? open + beOffset : open - beOffset;
          if(isBuy ? (newSL < be) : (newSL > be || newSL == 0)) newSL = be;
       }
@@ -654,8 +769,8 @@ void ManagePositions()
          double tr = isBuy ? price - TrailDistanceR * R : price + TrailDistanceR * R;
          if(isBuy ? (tr > newSL) : (tr < newSL || newSL == 0)) newSL = tr;
       }
-      newSL = NormalizeDouble(newSL, _Digits);
-      if(MathAbs(newSL - sl) < TrailStepPoints * _Point) continue;
+      newSL = NormalizeDouble(newSL, digits);
+      if(MathAbs(newSL - sl) < TrailStepPoints * point) continue;
       if(isBuy ? (price - newSL <= minStops) : (newSL - price <= minStops)) continue;
       if(!trade.PositionModify(t, newSL, tp))
          Print("SL modify failed: ", trade.ResultRetcodeDescription());
@@ -776,11 +891,11 @@ bool IsSwingLow(const MqlRates &r[], int i, int L)
 }
 
 // Detect a break of structure on the last closed bar and mark its order block
-void SMCUpdate()
+void SMCUpdate(const string symbol, OrderBlock &ob)
 {
    MqlRates r[];
    ArraySetAsSeries(r, true);
-   int n = CopyRates(_Symbol, g_tf, 0, g_smcLookback, r);
+   int n = CopyRates(symbol, g_tf, 0, g_smcLookback, r);
    int L = g_smcSwingLen;
    if(n < L * 2 + 6) return;
 
@@ -795,95 +910,97 @@ void SMCUpdate()
    {
       int o = 1;
       for(int k = 1; k <= sh; k++) if(r[k].low < r[o].low) o = k;          // origin of the impulse
-      int ob = o;
-      for(int k = o; k <= MathMin(o + 5, n - 1); k++) if(r[k].close < r[k].open) { ob = k; break; }
-      g_ob.dir = 1; g_ob.hi = r[ob].high; g_ob.lo = r[ob].low; g_ob.born = r[1].time; g_ob.active = true;
+      int obIndex = o;
+      for(int k = o; k <= MathMin(o + 5, n - 1); k++) if(r[k].close < r[k].open) { obIndex = k; break; }
+      ob.dir = 1; ob.hi = r[obIndex].high; ob.lo = r[obIndex].low; ob.born = r[1].time; ob.active = true;
    }
    else if(sl > 0 && r[1].close < r[sl].low && r[2].close >= r[sl].low)    // bearish BOS
    {
       int o = 1;
       for(int k = 1; k <= sl; k++) if(r[k].high > r[o].high) o = k;
-      int ob = o;
-      for(int k = o; k <= MathMin(o + 5, n - 1); k++) if(r[k].close > r[k].open) { ob = k; break; }
-      g_ob.dir = -1; g_ob.hi = r[ob].high; g_ob.lo = r[ob].low; g_ob.born = r[1].time; g_ob.active = true;
+      int obIndex = o;
+      for(int k = o; k <= MathMin(o + 5, n - 1); k++) if(r[k].close > r[k].open) { obIndex = k; break; }
+      ob.dir = -1; ob.hi = r[obIndex].high; ob.lo = r[obIndex].low; ob.born = r[1].time; ob.active = true;
    }
 }
 
 // Rest a limit order at the near edge of the fresh order block (stop beyond the far edge)
-void PlaceSMCLimit(double atr)
+void PlaceSMCLimit(const string symbol, double atr, OrderBlock &ob)
 {
-   string why = BlockReason();
-   if(why == "") { string ai; if(!AIAllows(g_ob.dir == 1, ai)) why = ai; }
-   if(why != "") { Print("SMC limit skipped: ", why); LogSignal("SMC", g_ob.dir == 1, false, why); return; }
+   string why = BlockReason(symbol);
+   if(why == "") { string ai; if(!AIAllows(symbol, ob.dir == 1, ai)) why = ai; }
+   if(why != "") { Print("SMC limit skipped ", symbol, ": ", why); LogSignal(symbol, "SMC", ob.dir == 1, false, why); return; }
    if(OnePositionOnly && HasOpenPosition()) return;
-   if(SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > MaxSpreadPoints) return;
-   CancelPending();   // a newer setup replaces any older resting order
+   if(SymbolInfoInteger(symbol, SYMBOL_SPREAD) > MaxSpreadPoints) return;
+   CancelPendingFor(symbol);   // a newer setup replaces this symbol's older resting order
 
-   bool   isBuy = (g_ob.dir == 1);
-   double entry = isBuy ? g_ob.hi : g_ob.lo;
+   bool   isBuy = (ob.dir == 1);
+   double entry = isBuy ? ob.hi : ob.lo;
    double buf   = atr * g_smcSLBufferATR;
-   double sl    = isBuy ? g_ob.lo - buf : g_ob.hi + buf;
+   double sl    = isBuy ? ob.lo - buf : ob.hi + buf;
    double slDist = MathAbs(entry - sl);
    if(slDist <= 0 || slDist > g_smcMaxSLATR * atr) return;
 
-   double minStops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   double minStops = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
+   double ask = SymbolInfoDouble(symbol, SYMBOL_ASK), bid = SymbolInfoDouble(symbol, SYMBOL_BID);
    if(isBuy ? (ask - entry <= minStops) : (entry - bid <= minStops)) return;   // price too close to the zone
 
-   double lots = CalcLots(entry, sl, isBuy, S_risk);
+   double lots = CalcLots(symbol, entry, sl, isBuy, S_risk);
    if(lots <= 0) return;
-   if(!ClaimSMCSetup(g_ob.born))
-   { Print("SMC setup already submitted by another chart instance: ", TimeToString(g_ob.born)); return; }
-   entry = NormalizeDouble(entry, _Digits);
-   sl    = NormalizeDouble(sl, _Digits);
-   double tp = NormalizeDouble(isBuy ? entry + slDist * RewardRatio : entry - slDist * RewardRatio, _Digits);
+   if(!ClaimSMCSetup(symbol, ob.born))
+   { Print("SMC setup already submitted by another scanner: ", symbol, " ", TimeToString(ob.born)); return; }
+   entry = NormalizeDouble(entry, digits);
+   sl    = NormalizeDouble(sl, digits);
+   double tp = NormalizeDouble(isBuy ? entry + slDist * RewardRatio : entry - slDist * RewardRatio, digits);
    datetime exp = (datetime)(TimeCurrent() + (long)g_smcMaxAgeBars * PeriodSeconds(g_tf));
 
    string comment = "RR13 smc " + TFName(g_tf);
-   bool ok = isBuy ? trade.BuyLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_SPECIFIED, exp, comment)
-                   : trade.SellLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_SPECIFIED, exp, comment);
+   bool ok = isBuy ? trade.BuyLimit(lots, entry, symbol, sl, tp, ORDER_TIME_SPECIFIED, exp, comment)
+                   : trade.SellLimit(lots, entry, symbol, sl, tp, ORDER_TIME_SPECIFIED, exp, comment);
    uint retcode = trade.ResultRetcode();
    if(!ok || (retcode != TRADE_RETCODE_PLACED && retcode != TRADE_RETCODE_DONE))
-   { ReleaseSMCSetup(g_ob.born); Print("SMC limit order not confirmed by broker (", retcode, "): ", trade.ResultRetcodeDescription()); return; }
-   LogSignal("SMC", isBuy, true, "pending order confirmed " + IntegerToString((int)retcode));
+   { ReleaseSMCSetup(symbol, ob.born); Print("SMC limit order not confirmed for ", symbol, " (", retcode, "): ", trade.ResultRetcodeDescription()); return; }
+   LogSignal(symbol, "SMC", isBuy, true, "pending order confirmed " + IntegerToString((int)retcode));
    TgSend(TgChatID, StringFormat("SMC LIMIT %s %s %.2f lots @ %s\nSL %s | TP %s | expires in %d bars",
-                    isBuy ? "BUY" : "SELL", _Symbol, lots, DoubleToString(entry, _Digits),
-                    DoubleToString(sl, _Digits), DoubleToString(tp, _Digits), g_smcMaxAgeBars), "");
+                    isBuy ? "BUY" : "SELL", symbol, lots, DoubleToString(entry, digits),
+                    DoubleToString(sl, digits), DoubleToString(tp, digits), g_smcMaxAgeBars), "");
 }
 
-int SignalSMC(double atr, double &slDist)
+int SignalSMC(const string symbol, double atr, double &slDist, OrderBlock &ob)
 {
-   SMCUpdate();
-   CheckPendingSMC();
-   if(!g_ob.active) return 0;
+   SMCUpdate(symbol, ob);
+   CheckPendingSMC(symbol);
+   if(!ob.active) return 0;
    MqlRates r[];
-   if(CopyRates(_Symbol, g_tf, 1, 1, r) < 1) return 0;
+   if(CopyRates(symbol, g_tf, 1, 1, r) < 1) return 0;
    if(S_smcLimit)   // limit mode: rest an order at the block edge instead of waiting for a retest candle
    {
-      if(r[0].time == g_ob.born) { PlaceSMCLimit(atr); g_ob.active = false; }
+      if(r[0].time == ob.born) { PlaceSMCLimit(symbol, atr, ob); ob.active = false; }
       return 0;
    }
-   if(r[0].time == g_ob.born) return 0;                                   // wait for a retest
-   if(Bars(_Symbol, g_tf, g_ob.born, r[0].time) - 1 > g_smcMaxAgeBars) { g_ob.active = false; return 0; }
+   if(r[0].time == ob.born) return 0;                                   // wait for a retest
+   if(Bars(symbol, g_tf, ob.born, r[0].time) - 1 > g_smcMaxAgeBars) { ob.active = false; return 0; }
 
    double buf = atr * g_smcSLBufferATR;
-   if(g_ob.dir == 1)
+   if(ob.dir == 1)
    {
-      if(r[0].close < g_ob.lo) { g_ob.active = false; return 0; }          // order block broken
-      if(r[0].low <= g_ob.hi && r[0].close > g_ob.lo && r[0].close > r[0].open)
+      if(r[0].close < ob.lo) { ob.active = false; return 0; }          // order block broken
+      if(r[0].low <= ob.hi && r[0].close > ob.lo && r[0].close > r[0].open)
       {
-         g_ob.active = false;
-         slDist = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - (g_ob.lo - buf);
+         ob.active = false;
+         slDist = SymbolInfoDouble(symbol, SYMBOL_ASK) - (ob.lo - buf);
          return (slDist > 0 && slDist <= g_smcMaxSLATR * atr) ? 1 : 0;
       }
    }
    else
    {
-      if(r[0].close > g_ob.hi) { g_ob.active = false; return 0; }
-      if(r[0].high >= g_ob.lo && r[0].close < g_ob.hi && r[0].close < r[0].open)
+      if(r[0].close > ob.hi) { ob.active = false; return 0; }
+      if(r[0].high >= ob.lo && r[0].close < ob.hi && r[0].close < r[0].open)
       {
-         g_ob.active = false;
-         slDist = (g_ob.hi + buf) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
+         ob.active = false;
+         slDist = (ob.hi + buf) - SymbolInfoDouble(symbol, SYMBOL_BID);
          return (slDist > 0 && slDist <= g_smcMaxSLATR * atr) ? -1 : 0;
       }
    }
@@ -899,7 +1016,7 @@ void GetTodayStats(double &closedPL, int &opened, int &openedScalp)
    {
       ulong tk = HistoryDealGetTicket(i);
       if(tk == 0) continue;
-      if(HistoryDealGetString(tk, DEAL_SYMBOL) != _Symbol ||
+      if(!IsManagedSymbol(HistoryDealGetString(tk, DEAL_SYMBOL)) ||
          !IsChartMagic(HistoryDealGetInteger(tk, DEAL_MAGIC))) continue;
       if(HistoryDealGetInteger(tk, DEAL_ENTRY) == DEAL_ENTRY_IN)
       {
@@ -933,21 +1050,32 @@ void UpdateNews()
    g_newsUpdated = now;
    ArrayResize(g_news, 0);
 
-   string curs[2];
-   curs[0] = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_BASE);
-   curs[1] = SymbolInfoString(_Symbol, SYMBOL_CURRENCY_PROFIT);
-   for(int c = 0; c < 2; c++)
+   string curs[];
+   for(int s = 0; s < ArraySize(g_symbols); s++)
    {
-      if(c == 1 && curs[1] == curs[0]) continue;
-      MqlCalendarValue vals[];
-      if(CalendarValueHistory(vals, now - NewsAfterMin * 60, now + 86400, NULL, curs[c]) <= 0) continue;
-      for(int i = 0; i < ArraySize(vals); i++)
+      string currencies[2];
+      currencies[0] = SymbolInfoString(g_symbols[s].symbol, SYMBOL_CURRENCY_BASE);
+      currencies[1] = SymbolInfoString(g_symbols[s].symbol, SYMBOL_CURRENCY_PROFIT);
+      for(int c = 0; c < 2; c++)
       {
-         MqlCalendarEvent ev;
-         if(!CalendarEventById(vals[i].event_id, ev) || ev.importance != CALENDAR_IMPORTANCE_HIGH) continue;
-         int n = ArraySize(g_news);
-         ArrayResize(g_news, n + 1);
-         g_news[n].t = vals[i].time; g_news[n].cur = curs[c]; g_news[n].name = ev.name;
+         string currency = currencies[c];
+         if(currency == "" || (c == 1 && currencies[1] == currencies[0])) continue;
+         bool alreadyAdded = false;
+         for(int j = 0; j < ArraySize(curs); j++) if(curs[j] == currency) alreadyAdded = true;
+         if(alreadyAdded) continue;
+         int cursCount = ArraySize(curs);
+         ArrayResize(curs, cursCount + 1);
+         curs[cursCount] = currency;
+         MqlCalendarValue vals[];
+         if(CalendarValueHistory(vals, now - NewsAfterMin * 60, now + 86400, NULL, currency) <= 0) continue;
+         for(int i = 0; i < ArraySize(vals); i++)
+         {
+            MqlCalendarEvent ev;
+            if(!CalendarEventById(vals[i].event_id, ev) || ev.importance != CALENDAR_IMPORTANCE_HIGH) continue;
+            int newsCount = ArraySize(g_news);
+            ArrayResize(g_news, newsCount + 1);
+            g_news[newsCount].t = vals[i].time; g_news[newsCount].cur = currency; g_news[newsCount].name = ev.name;
+         }
       }
    }
    for(int i = 1; i < ArraySize(g_news); i++)
@@ -955,25 +1083,29 @@ void UpdateNews()
       { NewsItem tmp = g_news[j]; g_news[j] = g_news[j - 1]; g_news[j - 1] = tmp; }
 }
 
-bool NewsBlocked(string &what)
+bool NewsBlocked(const string symbol, string &what)
 {
    if(!S_news || IsTester()) return false;
    datetime now = TimeTradeServer();
+   string base = SymbolInfoString(symbol, SYMBOL_CURRENCY_BASE);
+   string quote = SymbolInfoString(symbol, SYMBOL_CURRENCY_PROFIT);
    for(int i = 0; i < ArraySize(g_news); i++)
-      if(now >= g_news[i].t - NewsBeforeMin * 60 && now <= g_news[i].t + NewsAfterMin * 60)
+      if((g_news[i].cur == base || g_news[i].cur == quote) &&
+         now >= g_news[i].t - NewsBeforeMin * 60 && now <= g_news[i].t + NewsAfterMin * 60)
       { what = g_news[i].cur + " " + g_news[i].name; return true; }
    return false;
 }
 
-string BlockReason()
+string BlockReason(const string symbol)
 {
    if(!g_trading) return "Stopped";
    if(DailyLossLocked(DayStart())) return "Daily equity protection reached; new entries paused";
    if(!InSession()) return "Outside trading session";
    string ev;
-   if(NewsBlocked(ev)) return "High-impact news: " + ev;
+   if(NewsBlocked(symbol, ev)) return "High-impact news: " + ev;
    return "";
 }
+string BlockReason() { return BlockReason(PrimarySymbol()); }
 
 void RiskGuard()
 {
@@ -999,18 +1131,19 @@ void RiskGuard()
 }
 
 //=== Ubuntu SMC validation gate + signal log ========================
-string DataFile(const string suffix)
+string DataFile(const string symbol, const string suffix)
 {
-   string n = "RR13_" + _Symbol + "_" + TFName(g_tf) + "_" + suffix;
+   string n = "RR13_" + symbol + "_" + TFName(g_tf) + "_" + suffix;
    StringReplace(n, "/", "");
    return n;
 }
+string DataFile(const string suffix) { return DataFile(_Symbol, suffix); }
 
 // Reads the authenticated Ubuntu RR13AI1 validation response.
-bool AIAllows(bool isBuy, string &note)
+bool AIAllows(const string brokerSymbol, bool isBuy, string &note)
 {
    if(!S_aiGate || IsTester()) return true;
-   string expectedSymbol = _Symbol;
+   string expectedSymbol = brokerSymbol;
    StringReplace(expectedSymbol, "/", "");
     if(ScoreAPIUrl == "") { note = "SMC gate: Ubuntu score URL is missing"; return false; }
     if(ScoreAPIToken == "") { note = "SMC gate: Ubuntu score token is missing"; return false; }
@@ -1060,19 +1193,24 @@ bool AIAllows(bool isBuy, string &note)
     note = StringFormat("SMC validation %.0f%%, threshold %.0f%%", 100*prob, 100*thr);
    return prob >= thr;
 }
+bool AIAllows(bool isBuy, string &note) { return AIAllows(_Symbol, isBuy, note); }
 
 // Every signal (taken or skipped, and why) is appended to MQL5/Files/RR13_<symbol>_signals.csv for later learning
-void LogSignal(const string strat, bool isBuy, bool taken, string note)
+void LogSignal(const string symbol, const string strat, bool isBuy, bool taken, string note)
 {
    if(IsTester()) return;
    StringReplace(note, ",", ";");
-   int h = FileOpen(DataFile("signals.csv"), FILE_READ | FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_SHARE_READ);
+   int h = FileOpen(DataFile(symbol, "signals.csv"), FILE_READ | FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_SHARE_READ);
    if(h == INVALID_HANDLE) return;
    if(FileSize(h) == 0) FileWriteString(h, "time,strategy,direction,taken,note\r\n");
    FileSeek(h, 0, SEEK_END);
    FileWriteString(h, TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS) + "," + strat + "," + (isBuy ? "buy" : "sell")
                       + "," + (taken ? "1" : "0") + "," + note + "\r\n");
    FileClose(h);
+}
+void LogSignal(const string strat, bool isBuy, bool taken, string note)
+{
+   LogSignal(_Symbol, strat, isBuy, taken, note);
 }
 
 //=== Scalper (M1-M15 trend scalping) ================================
@@ -1123,7 +1261,7 @@ double ScalpProgress(double &plMoney)
    {
       ulong tk = HistoryDealGetTicket(i);
       if(tk == 0) continue;
-      if(HistoryDealGetString(tk, DEAL_SYMBOL) != _Symbol ||
+      if(!IsManagedSymbol(HistoryDealGetString(tk, DEAL_SYMBOL)) ||
          !IsChartMagic(HistoryDealGetInteger(tk, DEAL_MAGIC))) continue;
       long pid = HistoryDealGetInteger(tk, DEAL_POSITION_ID);
       bool isScalp = false;
@@ -1158,7 +1296,7 @@ string ScalpBlockReason()
    if(ScalpMaxTradesDay > 0 && ns >= ScalpMaxTradesDay) return "Max scalps for today reached";
    if(!InSession()) return "Outside trading session";
    string ev;
-   if(NewsBlocked(ev)) return "High-impact news: " + ev;
+   if(NewsBlocked(_Symbol, ev)) return "High-impact news: " + ev;
    return "";
 }
 
@@ -1222,7 +1360,7 @@ void ScalpTick()
    if(slDist <= minStops) slDist = minStops + 10 * _Point;
 
    double sl = NormalizeDouble(isBuy ? price - slDist : price + slDist, _Digits);
-   double lots = CalcLots(price, sl, isBuy, S_scalpRisk);
+   double lots = CalcLots(_Symbol, price, sl, isBuy, S_scalpRisk);
    if(lots <= 0) return;
    double tp = NormalizeDouble(isBuy ? price + slDist * ScalpRR : price - slDist * ScalpRR, _Digits);
    bool ok = isBuy ? trade.Buy(lots, _Symbol, price, sl, tp, "RR13 scalp")
@@ -1235,55 +1373,72 @@ void ScalpTick()
                     DoubleToString(sl, _Digits), DoubleToString(tp, _Digits), S_scalpRisk), "");
 }
 
-//=== Main trading loop: dedicated SMC path only =====================
-void OnTick()
+void ProcessScannerSymbol(const int index)
 {
-   ManagePositions();
-   RiskGuard();
-
-   datetime bar = iTime(_Symbol, g_tf, 0);
-   if(bar == 0 || bar == lastBar) return;
+   if(index < 0 || index >= ArraySize(g_symbols)) return;
+   string symbol = g_symbols[index].symbol;
+   if(g_symbols[index].atrHandle == INVALID_HANDLE) return;
+   datetime bar = iTime(symbol, g_tf, 0);
+   if(bar == 0 || bar == g_symbols[index].lastBar) return;
 
    double a[];
    ArraySetAsSeries(a, true);
-   if(CopyBuffer(hATR, 0, 1, 1, a) < 1)
-      return;
-   lastBar = bar;
+   if(CopyBuffer(g_symbols[index].atrHandle, 0, 1, 1, a) < 1) return;
+   g_symbols[index].lastBar = bar;
+   g_smcSwingLen = g_symbols[index].swingLen;
+   g_smcLookback = g_symbols[index].lookback;
+   g_smcMaxAgeBars = g_symbols[index].maxAge;
+   g_smcSLBufferATR = g_symbols[index].slBufferATR;
+   g_smcMaxSLATR = g_symbols[index].maxSLATR;
    double atr = a[0];
-   if(!S_strat[0]) return;
-
-   // SMC limit mode places its order inside SignalSMC after a confirmed BOS
-   // and order-block calculation. Do not route this chart through legacy
-   // breakout, EMA, RSI, or trend-pullback entry functions.
    double slDist = 0.0;
-   int sig = SignalSMC(atr, slDist);
+   int sig = SignalSMC(symbol, atr, slDist, g_symbols[index].ob);
+   if(symbol == _Symbol) g_ob = g_symbols[index].ob;
    if(sig == 0) return;
 
-   string why = BlockReason();
-   if(why == "") { string ai; if(!AIAllows(sig > 0, ai)) why = ai; }
-   if(why != "") { Print("SMC signal skipped: ", why); LogSignal("SMC", sig > 0, false, why); return; }
+   string why = BlockReason(symbol);
+   if(why == "") { string ai; if(!AIAllows(symbol, sig > 0, ai)) why = ai; }
+   if(why != "") { Print("SMC signal skipped ", symbol, ": ", why); LogSignal(symbol, "SMC", sig > 0, false, why); return; }
    if(OnePositionOnly && HasOpenPosition()) return;
-   if(SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > MaxSpreadPoints) { Print("Signal skipped: spread too wide"); return; }
+   if(SymbolInfoInteger(symbol, SYMBOL_SPREAD) > MaxSpreadPoints) { Print("Signal skipped ", symbol, ": spread too wide"); return; }
 
-   double minStops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   if(slDist <= minStops) slDist = minStops + 10 * _Point;
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   double minStops = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
+   if(slDist <= minStops) slDist = minStops + 10 * point;
    double tpDist = slDist * RewardRatio;
    bool isBuy = (sig > 0);
-   double price = isBuy ? SymbolInfoDouble(_Symbol, SYMBOL_ASK) : SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   double sl = NormalizeDouble(isBuy ? price - slDist : price + slDist, _Digits);
-   double tp = NormalizeDouble(isBuy ? price + tpDist : price - tpDist, _Digits);
-   double lots = CalcLots(price, sl, isBuy, S_risk);
+   double price = isBuy ? SymbolInfoDouble(symbol, SYMBOL_ASK) : SymbolInfoDouble(symbol, SYMBOL_BID);
+   double sl = NormalizeDouble(isBuy ? price - slDist : price + slDist, digits);
+   double tp = NormalizeDouble(isBuy ? price + tpDist : price - tpDist, digits);
+   double lots = CalcLots(symbol, price, sl, isBuy, S_risk);
    if(lots <= 0) return;
    string cmt = "RR13 smc " + TFName(g_tf);
-   bool ok = isBuy ? trade.Buy(lots, _Symbol, price, sl, tp, cmt) : trade.Sell(lots, _Symbol, price, sl, tp, cmt);
+   bool ok = isBuy ? trade.Buy(lots, symbol, price, sl, tp, cmt) : trade.Sell(lots, symbol, price, sl, tp, cmt);
    uint retcode = trade.ResultRetcode();
    bool accepted = ok && (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_DONE_PARTIAL);
 
-   if(accepted) LogSignal("SMC", isBuy, true, "broker confirmed " + IntegerToString((int)retcode));
-   if(!accepted) Print("SMC order not confirmed by broker (", retcode, "): ", trade.ResultRetcodeDescription());
+   if(accepted) LogSignal(symbol, "SMC", isBuy, true, "broker confirmed " + IntegerToString((int)retcode));
+   if(!accepted) Print("SMC order not confirmed for ", symbol, " (", retcode, "): ", trade.ResultRetcodeDescription());
    else TgSend(TgChatID, StringFormat("%s %s %.2f lots @ %s  [%s]\nSL %s | TP %s | Risk %.1f%%",
-                         isBuy ? "BUY" : "SELL", _Symbol, lots, DoubleToString(price, _Digits), TFName(g_tf),
-                         DoubleToString(sl, _Digits), DoubleToString(tp, _Digits), S_risk), "");
+                         isBuy ? "BUY" : "SELL", symbol, lots, DoubleToString(price, digits), TFName(g_tf),
+                         DoubleToString(sl, digits), DoubleToString(tp, digits), S_risk), "");
+}
+
+void ScanAllSymbols()
+{
+   if(ArraySize(g_symbols) == 0) return;
+   ManagePositions();
+   g_ob = g_symbols[0].ob;
+   if(!S_strat[0]) return;
+   for(int i = 0; i < ArraySize(g_symbols); i++) ProcessScannerSymbol(i);
+}
+
+//=== Main trading loop: one scanner instance, several broker symbols ===
+void OnTick()
+{
+   RiskGuard();
+   ScanAllSymbols();
 }
 
 //=== Stats ==========================================================
@@ -1318,7 +1473,7 @@ void ComputeStats(Stats &st, double &curve[], string &rows, int maxRows)
    {
       ulong tk = HistoryDealGetTicket(i);
       if(tk == 0) continue;
-      if(HistoryDealGetString(tk, DEAL_SYMBOL) != _Symbol ||
+      if(!IsManagedSymbol(HistoryDealGetString(tk, DEAL_SYMBOL)) ||
          !IsChartMagic(HistoryDealGetInteger(tk, DEAL_MAGIC))) continue;
       double pl = HistoryDealGetDouble(tk, DEAL_PROFIT) + HistoryDealGetDouble(tk, DEAL_SWAP)
                 + HistoryDealGetDouble(tk, DEAL_COMMISSION);
@@ -1349,7 +1504,7 @@ void ComputeStats(Stats &st, double &curve[], string &rows, int maxRows)
    {
       ulong tk = HistoryDealGetTicket(i);
       if(tk == 0) continue;
-      if(HistoryDealGetString(tk, DEAL_SYMBOL) != _Symbol ||
+      if(!IsManagedSymbol(HistoryDealGetString(tk, DEAL_SYMBOL)) ||
          !IsChartMagic(HistoryDealGetInteger(tk, DEAL_MAGIC))) continue;
       long entry = HistoryDealGetInteger(tk, DEAL_ENTRY);
       if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY) continue;
@@ -1364,7 +1519,7 @@ void ComputeStats(Stats &st, double &curve[], string &rows, int maxRows)
             + TimeToString(t, TIME_DATE | TIME_MINUTES) + "</td><td>" + g_name[sIdx]
             + "</td><td>" + side
             + "</td><td>" + DoubleToString(HistoryDealGetDouble(tk, DEAL_VOLUME), 2)
-            + "</td><td>" + DoubleToString(HistoryDealGetDouble(tk, DEAL_PRICE), _Digits)
+            + "</td><td>" + DoubleToString(HistoryDealGetDouble(tk, DEAL_PRICE), (int)SymbolInfoInteger(HistoryDealGetString(tk, DEAL_SYMBOL), SYMBOL_DIGITS))
             + "</td><td>" + ReasonText(HistoryDealGetInteger(tk, DEAL_REASON))
             + "</td><td data-v='" + DoubleToString(pl, 2) + "' class='" + (pl >= 0 ? "pos" : "neg") + "'>"
             + DoubleToString(pl, 2) + "</td></tr>";
@@ -1380,7 +1535,7 @@ string StatusText()
    double floating = FloatingPL(openN);
    string why = BlockReason();
     return StringFormat("RR13 | %s | Trading: %s\nMode: SMC %s limit orders\nState: %s\nRisk: %.1f%% | Session filter: %s | News filter: %s | Ubuntu validation: %s\nOpen trades: %d | Floating P/L: %.2f %s\nBalance: %.2f | Equity: %.2f",
-                        _Symbol, g_trading ? "ON" : "OFF", TFName(g_tf), why == "" ? "Watching for signals" : why,
+                        ScannerSymbolsText(), g_trading ? "ON" : "OFF", TFName(g_tf), why == "" ? "Watching for signals" : why,
                         S_risk, OnOff(S_sess), OnOff(S_news), OnOff(S_aiGate), openN, floating, AccountInfoString(ACCOUNT_CURRENCY),
                        AccountInfoDouble(ACCOUNT_BALANCE), AccountInfoDouble(ACCOUNT_EQUITY));
 }
@@ -1394,7 +1549,7 @@ string StatsText()
    double wr = st.total > 0 ? 100.0 * st.wins / st.total : 0;
    string pf = st.grossLoss > 0 ? DoubleToString(st.grossWin / st.grossLoss, 2) : "-";
    string out = StringFormat("STATS %s (all time)\nClosed trades: %d | Win rate: %.1f%%\nNet: %.2f %s | Profit factor: %s\nToday: %d trade(s), P/L %.2f\n\nBy strategy:",
-                             _Symbol, st.total, wr, st.net, AccountInfoString(ACCOUNT_CURRENCY), pf, tn + tns, tpl);
+                             ScannerSymbolsText(), st.total, wr, st.net, AccountInfoString(ACCOUNT_CURRENCY), pf, tn + tns, tpl);
    for(int k = 0; k < NSTRAT; k++)
    {
       double swr = st.sTotal[k] > 0 ? 100.0 * st.sWins[k] / st.sTotal[k] : 0;
@@ -1460,9 +1615,9 @@ string BuildHtml()
       openRows += "<tr><td>" + g_name[StratFromComment(PositionGetString(POSITION_COMMENT))]
                 + "</td><td>" + (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? "Buy" : "Sell")
                 + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_VOLUME), 2)
-                + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN), _Digits)
-                + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_SL), _Digits)
-                + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_TP), _Digits)
+                + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN), (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS))
+                + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_SL), (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS))
+                + "</td><td>" + DoubleToString(PositionGetDouble(POSITION_TP), (int)SymbolInfoInteger(PositionGetString(POSITION_SYMBOL), SYMBOL_DIGITS))
                 + "</td><td class='" + (pl >= 0 ? "pos" : "neg") + "'>" + DoubleToString(pl, 2) + "</td></tr>";
    }
    if(openRows == "") openRows = "<tr><td colspan='7' class='muted'>No open trades</td></tr>";
@@ -1470,8 +1625,8 @@ string BuildHtml()
 
    string zone = "<p class='muted'>No active order block.</p>";
    if(S_strat[0] && g_ob.active)
-      zone = "<p>" + (g_ob.dir > 0 ? "<span class='pos'>Bullish</span>" : "<span class='neg'>Bearish</span>")
-           + " order block " + DoubleToString(g_ob.lo, _Digits) + " &ndash; " + DoubleToString(g_ob.hi, _Digits)
+      zone = "<p>" + HtmlEsc(PrimarySymbol()) + " " + (g_ob.dir > 0 ? "<span class='pos'>Bullish</span>" : "<span class='neg'>Bearish</span>")
+           + " order block " + DoubleToString(g_ob.lo, (int)SymbolInfoInteger(PrimarySymbol(), SYMBOL_DIGITS)) + " &ndash; " + DoubleToString(g_ob.hi, (int)SymbolInfoInteger(PrimarySymbol(), SYMBOL_DIGITS))
            + " <span class='muted'>(since " + TimeToString(g_ob.born, TIME_DATE | TIME_MINUTES) + ")</span></p>";
 
    zone += PendingText();
@@ -1548,8 +1703,8 @@ string BuildHtml()
    return
       "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
     + "<meta http-equiv='refresh' content='" + IntegerToString(MathMax(10, DashboardSeconds)) + "'>"
-    + "<title>RR13 " + _Symbol + "</title><style>" + css + "</style></head><body><div class='wrap'>"
-    + "<h1>RR13 EA &middot; " + _Symbol + "</h1>"
+    + "<title>RR13 scanner</title><style>" + css + "</style></head><body><div class='wrap'>"
+    + "<h1>RR13 Multi-Symbol Scanner</h1><div class='muted'>Symbols: " + HtmlEsc(ScannerSymbolsText()) + "</div>"
     + "<div class='muted'>Updated " + TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS) + " (server time)</div>"
     + "<div class='status " + stCls + "'>" + stTxt + "</div><div class='chips'>" + chips + "</div>"
     + "<div class='tabs'><button data-t='ov'>Overview</button><button data-t='tr'>Trades</button>"
