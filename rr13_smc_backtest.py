@@ -381,7 +381,8 @@ def main():
                   "oos": oos, "oos_long": long_oos, "oos_short": short_oos,
                   "training_candidates": 0, "analysis_mode": "default_config_descriptive_only",
                   "history_years": round(span_years, 3), "bars": n, "latest_bar": latest_bar,
-                  "structure_analysis": structure_report, "backtested_trades": backtested_trades}
+                  "structure_analysis": structure_report, "backtested_trades": backtested_trades,
+                  "setup_log_version": 1}
         save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version)
         publish_score(result)
         print(f"{args.symbol}: no stable training configuration; default-config holdout is descriptive only and the score gate remains closed.")
@@ -411,7 +412,7 @@ def main():
               "history_years": round(span_years, 3), "latest_bar": latest_bar,
               "structure_analysis": structure_report,
               "win_target": args.win_target, "rr": args.rr,
-              "backtested_trades": backtested_trades}
+              "backtested_trades": backtested_trades, "setup_log_version": 1}
     save_result(args.db_path, args.symbol, args.timeframe, result, dataset_version)
     publish_score(result)
     print(json.dumps(result, indent=2))

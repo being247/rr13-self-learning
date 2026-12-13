@@ -272,6 +272,7 @@ def backtests(request: Request):
             "oos_long": metrics.get("oos_long", {}), "oos_short": metrics.get("oos_short", {}),
             "trades": metrics.get("backtested_trades", []),
             "setups": metrics.get("backtested_trades", []),
+            "setup_logging_complete": int(metrics.get("setup_log_version", 0)) >= 1,
             "summary_only": row["dataset_version"] == "summary_only",
         }
         result["setup_count_logged"] = len(result["trades"])
