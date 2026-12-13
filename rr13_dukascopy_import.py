@@ -47,6 +47,12 @@ def years_ago(end: date, years: int) -> date:
     return date(target_year, end.month, min(end.day, monthrange(target_year, end.month)[1]))
 
 
+def api_root_from_feed_url(feed_url: str) -> str:
+    """Convert RR13_FEED_URL (/api/bars) to the host root for sibling APIs."""
+    value = feed_url.rstrip("/")
+    return value[:-len("/api/bars")] if value.endswith("/api/bars") else value
+
+
 def run_download(instrument: str, timeframe: str, price_side: str, start: date, end: date,
                  output: Path, cache: Path, node_bin: str) -> Path:
     output.mkdir(parents=True, exist_ok=True)
@@ -56,6 +62,9 @@ def run_download(instrument: str, timeframe: str, price_side: str, start: date, 
                "-from", start.isoformat(), "-to", end.isoformat(), "-t", timeframe,
                "-p", price_side, "-v", "-vu", "units", "-f", "csv", "-dir", str(output), "-fn", name,
                "--cache", "--cache-path", str(cache), "--retries", "3"]
+    if timeframe == "tick":
+        # Gentle pacing for multi-year tick downloads reduces 429 responses.
+        command.extend(["--batch-size", "5", "--batch-pause", "2000"])
     if not target.exists():
         print("Downloading", " ".join(command), flush=True)
         subprocess.run(command, check=True)
@@ -257,7 +266,7 @@ def main() -> int:
     parser.add_argument("--years", type=int, default=2, help="requested history span; default 2 years")
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "dukascopy-raw")
     parser.add_argument("--cache", type=Path, default=ROOT / "data" / "dukascopy-cache")
-    parser.add_argument("--api", default=os.environ.get("RR13_FEED_URL", "").rsplit("/", 1)[0],
+    parser.add_argument("--api", default=api_root_from_feed_url(os.environ.get("RR13_FEED_URL", "")),
                         help="Ubuntu feed API base URL")
     parser.add_argument("--token", default=os.environ.get("RR13_FEED_TOKEN", ""))
     parser.add_argument("--node-bin", default="npx", help="Node package runner; requires Node.js 20+")

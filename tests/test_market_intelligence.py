@@ -11,6 +11,7 @@ from rr13_instruments import canonical_for_broker_symbol, resolve_broker_symbol
 from rr13_data_reconcile import reconcile_pair
 from rr13_smc_backtest import persist_structure_events, simulate
 from rr13_mt5_bridge import rr13_magic_numbers, strategy_from_comment, timeframe_from_comment
+from rr13_dukascopy_import import api_root_from_feed_url
 import rr13_feed_server as feed
 from rr13_market_intelligence import (
     TIMEFRAME_MINUTES,
@@ -34,6 +35,10 @@ class MarketIntelligenceTests(unittest.TestCase):
         ids = rr13_magic_numbers(130013)
         self.assertIn(130013, ids)  # Legacy base ID remains readable.
         self.assertIn(130013 + 15, ids)
+
+    def test_external_data_import_uses_the_same_feed_host_root(self):
+        self.assertEqual(api_root_from_feed_url("https://host.example/api/bars"), "https://host.example")
+        self.assertEqual(api_root_from_feed_url("https://host.example"), "https://host.example")
 
     def test_resampler_does_not_create_empty_candles(self):
         source = pd.DataFrame({
