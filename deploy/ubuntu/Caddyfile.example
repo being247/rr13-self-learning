@@ -22,3 +22,25 @@ rr13.example.com {
         reverse_proxy 127.0.0.1:8092
     }
 }
+
+# Website-only custom domain. Existing market data, chart, score and EA API
+# clients continue using 169-58-149-237.sslip.io without URL changes.
+rr13.online, www.rr13.online {
+    encode zstd gzip
+
+    handle /api/session {
+        reverse_proxy 127.0.0.1:8092
+    }
+    handle /api/trades {
+        reverse_proxy 127.0.0.1:8092
+    }
+    handle /api/credentials {
+        reverse_proxy 127.0.0.1:8092
+    }
+    handle /api/* {
+        respond 404
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8092
+    }
+}

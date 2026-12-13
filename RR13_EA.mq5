@@ -118,7 +118,7 @@ input group "Dashboard"
 input bool   UseDashboard      = true;
 input int    DashboardSeconds  = 10;
 input int    RecentTradesShown = 50;
-input string DashboardURL      = "";   // Optional public link if you host the file (adds a Telegram button)
+input string DashboardURL      = "https://169-58-149-237.sslip.io/performance.html"; // Telegram opens the live dashboard
 
 //=== Types & globals ================================================
 #define NSTRAT 5
@@ -1840,25 +1840,16 @@ void TgEdit(long chatId, long msgId, const string text, const string keyboard)
    TgPost("editMessageText", body, resp);
 }
 
-void SendDashboardDoc(long chatId)
-{
-   string b = "RR13b" + IntegerToString(GetTickCount());
-   string body =
-      "--" + b + "\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n" + IntegerToString(chatId) + "\r\n"
-    + "--" + b + "\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\nDashboard snapshot "
-    + TimeToString(TimeCurrent(), TIME_DATE | TIME_MINUTES) + ". Tap the file to open it.\r\n"
-    + "--" + b + "\r\nContent-Disposition: form-data; name=\"document\"; filename=\"" + DashFileName() + "\"\r\n"
-    + "Content-Type: text/html\r\n\r\n" + BuildHtml() + "\r\n--" + b + "--\r\n";
-   char data[];
-   int n = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
-   if(n > 0) ArrayResize(data, n - 1);
-   string resp;
-   TgRaw("sendDocument", "multipart/form-data; boundary=" + b, data, resp);
-}
-
 //=== Telegram menus =================================================
 string Btn(const string text, const string cb)  { return "{\"text\":\"" + text + "\",\"callback_data\":\"" + cb + "\"}"; }
-string UrlBtn(const string text, const string u) { return "{\"text\":\"" + text + "\",\"url\":\"" + JsonEscape(u) + "\"}"; }
+string WebAppBtn(const string text, const string u) { return "{\"text\":\"" + text + "\",\"web_app\":{\"url\":\"" + JsonEscape(u) + "\"}}"; }
+string KeysURL()
+{
+   string u = DashboardURL;
+   StringReplace(u, "/performance.html", "/credentials.html");
+   if(u == "") u = "https://169-58-149-237.sslip.io/credentials.html";
+   return u;
+}
 string Tick(bool on) { return on ? "\\u2705 " : "\\u2b1c "; }
 string BackRow()     { return "[" + Btn("\\u2b05\\ufe0f Back", "m:main") + "]"; }
 
@@ -1892,7 +1883,8 @@ string MenuKeyboard(const string m)
    }
     else if(m == "stats")
    {
-      rows = "[" + Btn("\\ud83d\\udd04 Refresh", "m:stats") + "," + Btn("\\ud83c\\udf10 Dashboard", "dash") + "]," + BackRow();
+      rows = "[" + Btn("\\ud83d\\udd04 Refresh", "m:stats") + "," + WebAppBtn("\\ud83c\\udf10 Dashboard", DashboardURL) + "],"
+           + "[" + WebAppBtn("\\ud83d\\udd11 API keys & URLs", KeysURL()) + "]," + BackRow();
    }
    else   // main
    {
@@ -1900,8 +1892,8 @@ string MenuKeyboard(const string m)
            + "[" + Btn("\\u274c Exit all", "exit") + "," + Btn("\\ud83d\\udd04 Refresh", "m:main") + "],"
             + "[" + Btn("\\ud83e\\udde0 SMC mode", "m:strat") + "," + Btn("\\ud83d\\udd52 Sessions & news", "m:filt") + "],"
            + "[" + Btn("\\ud83d\\udee1\\ufe0f Trade mgmt", "m:mgmt") + "," + Btn("\\ud83d\\udcb0 Risk", "m:risk") + "],"
-           + "[" + Btn("\\ud83d\\udcca Stats", "m:stats") + "," + Btn("\\ud83c\\udf10 Dashboard", "dash") + "]";
-      if(DashboardURL != "") rows += ",[" + UrlBtn("\\ud83d\\udd17 Open live dashboard", DashboardURL) + "]";
+           + "[" + Btn("\\ud83d\\udcca Stats", "m:stats") + "," + WebAppBtn("\\ud83c\\udf10 Dashboard", DashboardURL) + "],"
+           + "[" + WebAppBtn("\\ud83d\\udd11 API keys & URLs", KeysURL()) + "]";
    }
    return "{\"inline_keyboard\":[" + rows + "]}";
 }
@@ -1960,7 +1952,7 @@ void HandleCommand(long chatId, long msgId, const string cmd)
    if(cmd == "start")      { SetTrading(true);  note = "Trading STARTED."; }
    else if(cmd == "stop")  { SetTrading(false); note = "Trading STOPPED. Open trades keep their SL/TP."; }
    else if(cmd == "exit")  { SetTrading(false); note = StringFormat("EXIT: closed %d trade(s), trading stopped.", CloseAll()); }
-   else if(cmd == "dash")  { SendDashboardDoc(chatId); return; }
+   else if(cmd == "dash")  { ShowMenu(chatId, msgId, "main", "Open the live dashboard or setup keys with the Telegram buttons below."); return; }
    else if(StringFind(cmd, "m:") == 0) menu = StringSubstr(cmd, 2);
    else if(StringFind(cmd, "r:") == 0)
    {

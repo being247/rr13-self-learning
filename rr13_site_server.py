@@ -226,6 +226,44 @@ async def session(request: Request):
     return response
 
 
+@app.post("/api/credentials")
+async def credentials(request: Request):
+    """Return copyable RR13 setup credentials only after session and password confirmation."""
+    no_store_headers = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
+    if not has_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to the dashboard first")
+    origin = request.headers.get("origin", "")
+    allowed_origins = {
+        "https://169-58-149-237.sslip.io",
+        "https://rr13.online",
+        "https://www.rr13.online",
+    }
+    if origin not in allowed_origins:
+        raise HTTPException(status_code=403, detail="Open this page from an approved RR13 website origin")
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON") from exc
+    supplied = str(body.get("password", "")) if isinstance(body, dict) else ""
+    expected = env_token("DASHBOARD_PASSWORD")
+    if not hmac.compare_digest(supplied.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Password confirmation not accepted")
+    keys = {
+        "DASHBOARD_PASSWORD": expected,
+        "RR13_FEED_TOKEN": os.environ.get("RR13_FEED_TOKEN", ""),
+        "RR13_TRADE_TOKEN": os.environ.get("RR13_TRADE_TOKEN", ""),
+        "RR13_CHART_TOKEN": os.environ.get("RR13_CHART_TOKEN", ""),
+        "RR13_SCORE_TOKEN": os.environ.get("RR13_SCORE_TOKEN", ""),
+    }
+    urls = {
+        "RR13_FEED_URL": "https://169-58-149-237.sslip.io/api/bars",
+        "RR13_TRADES_URL": "https://169-58-149-237.sslip.io/api/trades",
+        "RR13_CHART_API_URL": "https://169-58-149-237.sslip.io/api/charts/attach",
+        "RR13_SCORE_API_URL": "https://169-58-149-237.sslip.io/api/scores",
+    }
+    return JSONResponse({"keys": keys, "urls": urls}, headers=no_store_headers)
+
+
 @app.post("/api/charts/attach")
 async def chart_attach(payload: ChartPing, authorization: Annotated[str | None, Header()] = None):
     require_bearer(authorization, "RR13_CHART_TOKEN")
