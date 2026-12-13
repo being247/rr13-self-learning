@@ -257,14 +257,23 @@ def main():
             continue
         candidates.append((min_win, mean_r, total, params, events, fold_results))
     if not candidates:
+        # Still report what the default SMC setup did on the chronological
+        # holdout. This is descriptive only: without a stable training choice,
+        # never approve it for live execution, regardless of these metrics.
+        config = {"swing_len": 3, "lookback": 120, "age": 30, "buffer": 0.2, "max_sl": 3.0}
+        events = bos_events(df, atr, config["swing_len"], config["lookback"])
+        oos = simulate(df, atr, events, config, split, n - 1, args.rr)
+        long_oos = simulate_direction(df, atr, events, config, split, n - 1, args.rr, 1)
+        short_oos = simulate_direction(df, atr, events, config, split, n - 1, args.rr, -1)
         result = {"symbol": args.symbol, "base_tf": "M15", "ready": False,
-                  "ready_long": False, "ready_short": False,
-                  "config": {"swing_len": 3, "lookback": 120, "age": 30, "buffer": 0.2, "max_sl": 3.0},
-                  "oos": {"trades": 0, "wins": 0, "win_rate": 0, "mean_r": 0, "profit_factor": 0, "net_r": 0},
-                  "training_candidates": 0, "history_years": round(span_years, 3), "latest_bar": latest_bar}
+                  "ready_long": False, "ready_short": False, "config": config,
+                  "oos": oos, "oos_long": long_oos, "oos_short": short_oos,
+                  "training_candidates": 0, "analysis_mode": "default_config_descriptive_only",
+                  "history_years": round(span_years, 3), "bars": n, "latest_bar": latest_bar}
         save_result(args.db_path, args.symbol, result)
         publish_score(result)
-        print(f"{args.symbol}: no stable training configuration; score gate remains closed.")
+        print(f"{args.symbol}: no stable training configuration; default-config holdout is descriptive only and the score gate remains closed.")
+        print(json.dumps(result, indent=2))
         return
     candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     _, _, _, config, events, training = candidates[0]

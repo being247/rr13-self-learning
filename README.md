@@ -8,7 +8,7 @@ Read the [strategy manual](docs/rr13-strategy-user-manual.md) and [deployment gu
 
 - The learning and execution timeframe is fixed to M15. The EA sends chart attach heartbeats for its symbol; Ubuntu analyzes it after a 1,000-bar warm-up, using however much valid history is available.
 - `rr13_mt5_bridge.py --follow-charts` reads the authenticated active-chart list, requests up to five years by default, and streams updates. Change the request with `--history-years`; MT5's **Max bars in chart** and broker availability determine how many bars are actually returned.
-- `rr13_smc_backtest.py` selects SMC limit-order parameters from the available history using chronological training folds and evaluates a later holdout. Short samples can be analyzed but may still fail the out-of-sample trade-count, win-rate and expectancy checks; the 60% target is a gate, never a promise.
+- `rr13_smc_backtest.py` selects SMC limit-order parameters from the available history using chronological training folds and evaluates a later holdout. If no candidate qualifies, it reports the default setup descriptively but keeps the live gate closed. Short samples may fail the out-of-sample trade-count, win-rate and expectancy checks; the 60% target is a gate, never a promise.
 - `rr13_chart_worker.py` monitors attached charts and retrains/republishes their SMC configuration. An unready score keeps that direction blocked.
 
 ## Storage and hosting

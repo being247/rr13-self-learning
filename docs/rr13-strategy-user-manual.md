@@ -20,7 +20,7 @@ This deployment is fixed to **M15** and the **Smart Money Concepts (SMC) break-o
 
 The backtest uses all available M15 OHLC candles and the recorded spread where available; it does not require a fixed number of years. If a bar reaches both stop and target, the simulation counts the stop first. A pending order that fills and touches an exit within the same bar is treated conservatively. It divides available history chronologically: early folds select parameters and the later portion evaluates the selected configuration.
 
-The model cannot guarantee a 60% live win rate. Broker history, commission, slippage, execution, gaps, and available spread data can differ from the simulation. Repeated retraining also means a holdout is not permanently untouched. Review the trade count, expectancy, spread assumptions, and demo results before enabling live trading. Never raise risk to compensate for a failed validation gate.
+If no configuration qualifies in the training folds, the report still shows a descriptive holdout for the default SMC settings. That fallback is not selected or approved for trading; the live gate stays closed. The model cannot guarantee a 60% live win rate. Broker history, commission, slippage, execution, gaps, and available spread data can differ from the simulation. Repeated retraining also means a holdout is not permanently untouched. Review the trade count, expectancy, spread assumptions, and demo results before enabling live trading. Never raise risk to compensate for a failed validation gate.
 
 ## Install and connect the Windows side
 
