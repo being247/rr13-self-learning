@@ -92,12 +92,17 @@ def backfill(symbols, url, token, history_bars, history_years, last_bar, timefra
             print(f"Skip {symbol}: MT5 symbol_select failed: {mt5.last_error()}")
             continue
         for tf in timeframes:
-            if history_bars > 0:
-                rates = mt5.copy_rates_from_pos(symbol, getattr(mt5, "TIMEFRAME_" + tf), 1, history_bars)
+            timeframe = getattr(mt5, "TIMEFRAME_" + tf)
+            if history_bars > 0 or tf == "M15" and timeframes == ("M15",):
+                # The attached-chart workflow needs a fixed five-year M15 span.
+                # A position/count request avoids terminal-specific date-range
+                # parameter failures and uses only completed bars (start_pos=1).
+                count = history_bars or round(history_years * 365.25 * 24 * 60 / 15)
+                rates = mt5.copy_rates_from_pos(symbol, timeframe, 1, count)
             else:
                 end = datetime.now(timezone.utc)
                 start = end - timedelta(days=round(history_years * 365.25))
-                rates = mt5.copy_rates_range(symbol, getattr(mt5, "TIMEFRAME_" + tf), start, end)
+                rates = mt5.copy_rates_range(symbol, timeframe, start, end)
             if rates is None or len(rates) == 0:
                 print(f"Skip history {symbol} {tf}: {mt5.last_error()}")
                 continue
@@ -290,4 +295,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
