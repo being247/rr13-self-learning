@@ -95,10 +95,39 @@ def backfill(symbols, url, token, history_bars, history_years, last_bar, timefra
             timeframe = getattr(mt5, "TIMEFRAME_" + tf)
             if history_bars > 0 or tf == "M15" and timeframes == ("M15",):
                 # The attached-chart workflow needs a fixed five-year M15 span.
-                # A position/count request avoids terminal-specific date-range
-                # parameter failures and uses only completed bars (start_pos=1).
+                # Request small position ranges: some terminals reject very
+                # large single count requests as invalid parameters. Position 1
+                # starts at the most recent completed bar, so reverse the chunks
+                # before uploading to store history in chronological order.
                 count = history_bars or round(history_years * 365.25 * 24 * 60 / 15)
-                rates = mt5.copy_rates_from_pos(symbol, timeframe, 1, count)
+                chunks = []
+                start_pos = 1
+                fetched = 0
+                while fetched < count:
+                    requested = min(BATCH_SIZE, count - fetched)
+                    batch = mt5.copy_rates_from_pos(symbol, timeframe, start_pos, requested)
+                    if batch is None or len(batch) == 0:
+                        if not chunks:
+                            print(f"Skip history {symbol} {tf}: {mt5.last_error()}")
+                        else:
+                            print(f"History ended for {symbol} {tf} after {fetched} bars: {mt5.last_error()}")
+                        break
+                    chunks.append(batch)
+                    received = len(batch)
+                    fetched += received
+                    start_pos += received
+                    if received < requested:
+                        break
+                if not chunks:
+                    continue
+                try:
+                    for batch in reversed(chunks):
+                        send_bar_batch(url, token, symbol, tf, batch)
+                    last_bar[(symbol, tf)] = max(int(batch[-1]["time"]) for batch in chunks)
+                    print(f"Loaded {symbol} {tf}: {fetched} closed bars")
+                except Exception as exc:
+                    print(f"Upload failed {symbol} {tf}: {exc}")
+                continue
             else:
                 end = datetime.now(timezone.utc)
                 start = end - timedelta(days=round(history_years * 365.25))
