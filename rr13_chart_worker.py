@@ -110,13 +110,14 @@ def refresh_dual_snapshot(symbol):
     with connect(DB) as db:
         ensure_schema(db)
         latest_row = db.execute(
-            "SELECT data_versions FROM rr13_dual_strategy_snapshots WHERE symbol=? "
+            "SELECT data_versions,strategy_version FROM rr13_dual_strategy_snapshots WHERE symbol=? "
             "ORDER BY captured_utc DESC LIMIT 1", (symbol,)
         ).fetchone()
         try:
             last_versions = json.loads(latest_row[0]) if latest_row else {}
         except (TypeError, ValueError):
             last_versions = {}
+        last_strategy_version = latest_row[1] if latest_row else None
         for timeframe in TIMEFRAMES:
             status = db.execute(
                 "SELECT MIN(time),MAX(time),COUNT(*) FROM bars WHERE symbol=? AND timeframe=?",
@@ -133,7 +134,7 @@ def refresh_dual_snapshot(symbol):
                 revision = 0
             versions[timeframe] = {"latest_bar": int(status[1]), "bars": int(status[2]),
                                    "first_bar": int(status[0]), "last_revision": int(revision)}
-        if not versions or versions == last_versions:
+        if not versions or (versions == last_versions and last_strategy_version == STRATEGY_VERSION):
             return False
         for timeframe in versions:
             rows = db.execute(

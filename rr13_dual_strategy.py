@@ -17,7 +17,9 @@ import numpy as np
 from rr13_market_intelligence import StructureEvent, TIMEFRAME_MINUTES, analyze_smc
 
 
-STRATEGY_VERSION = "rr13-dual-0.1.0"
+STRATEGY_VERSION = "rr13-dual-0.2.0-weighted-mtf"
+ANALYSIS_WEIGHTS = {tf: 1.0 for tf in TIMEFRAME_MINUTES}
+ANALYSIS_WEIGHTS.update({"M3": 2.5, "M15": 3.0, "M30": 2.0, "H1": 2.0, "H2": 2.0})
 CONFIRMATIONS: dict[str, str] = {
     "liquidity_sweep": "LS",
     "choch": "CHoCH",
@@ -153,6 +155,55 @@ def _main_smc(symbol: str, recent: list[StructureEvent]) -> dict[str, Any]:
             "structure": latest_break.kind}
 
 
+def _weighted_context(frames: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Summarize independent strategy bias across observed frames; never gates execution."""
+    result: dict[str, Any] = {}
+    for label, key in (("A+", "a_plus"), ("SMC", "smc")):
+        total_weight = 0.0
+        directional_weight = 0.0
+        weighted_direction = 0.0
+        contributors = []
+        for timeframe, frame in frames.items():
+            weight = float(ANALYSIS_WEIGHTS.get(timeframe, 1.0))
+            total_weight += weight
+            strategy = frame.get(key, {})
+            bias = str(strategy.get("bias", "neutral"))
+            direction = 1 if bias == "bullish" else -1 if bias == "bearish" else 0
+            if key == "a_plus" and direction:
+                grades = [int(item.get("grade", 0)) for item in strategy.get("opportunities", [])
+                          if item.get("direction") == bias]
+                confidence = max(grades, default=0) / 4.0
+            else:
+                confidence = 1.0 if direction else 0.0
+            contribution = weight * direction * confidence
+            weighted_direction += contribution
+            if direction:
+                directional_weight += weight
+                contributors.append({
+                    "timeframe": timeframe, "weight": weight, "bias": bias,
+                    "confidence": round(confidence, 3),
+                    "weighted_contribution": round(contribution, 3),
+                })
+        score = weighted_direction / total_weight if total_weight else 0.0
+        if score >= 0.2:
+            bias = "bullish"
+        elif score <= -0.2:
+            bias = "bearish"
+        elif directional_weight:
+            bias = "mixed"
+        else:
+            bias = "neutral"
+        result[label] = {
+            "bias": bias, "score": round(score, 4),
+            "directional_weight": round(directional_weight, 2),
+            "available_weight": round(total_weight, 2),
+            "coverage": round(directional_weight / total_weight, 4) if total_weight else 0.0,
+            "contributors": contributors,
+            "analysis_only": True,
+        }
+    return result
+
+
 def classify_agreement(a_plus: dict[str, Any], smc: dict[str, Any],
                        validation: dict[str, Any] | None = None,
                        minimum_oos_samples: int = 100) -> dict[str, Any]:
@@ -230,6 +281,8 @@ def analyze_dual_strategy(symbol: str, bars_by_timeframe: Mapping[str, pd.DataFr
                 event_ids.append(event_id)
         timestamps = pd.to_datetime(frame["time"], utc=True, errors="coerce").dropna()
         frames[tf] = {
+            "analysis_weight": ANALYSIS_WEIGHTS.get(tf, 1.0),
+            "analysis_priority": "focus" if ANALYSIS_WEIGHTS.get(tf, 1.0) > 1.0 else "standard",
             "as_of_utc": _iso(timestamps.max()) if len(timestamps) else None,
             "bar_count": len(frame),
             "a_plus": a_plus,
@@ -258,6 +311,8 @@ def analyze_dual_strategy(symbol: str, bars_by_timeframe: Mapping[str, pd.DataFr
         "minimum_grade": int(minimum_grade),
         "lookback_bars": int(lookback_bars),
         "timeframes": frames,
+        "timeframe_weights": ANALYSIS_WEIGHTS,
+        "weighted_context": _weighted_context(frames),
         "unique_opportunities": list(opportunities.values()),
         "cross_timeframe_duplicate_events": duplicate_event_count,
         "execution_enabled": False,
