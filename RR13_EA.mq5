@@ -1567,15 +1567,38 @@ void ComputeStats(Stats &st, double &curve[], string &rows, int maxRows)
 
 string OnOff(bool b) { return b ? "ON" : "off"; }
 
+string BrokerReadinessText()
+{
+   bool terminalConnected = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
+   bool terminalTrading = (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED);
+   bool eaTrading = (bool)MQLInfoInteger(MQL_TRADE_ALLOWED);
+   bool accountTrading = (bool)AccountInfoInteger(ACCOUNT_TRADE_ALLOWED);
+   bool expertTrading = (bool)AccountInfoInteger(ACCOUNT_TRADE_EXPERT);
+   int selectable = 0;
+   string unavailable = "";
+   for(int i = 0; i < ArraySize(g_symbols); i++)
+   {
+      if(SymbolSelect(g_symbols[i].symbol, true)) selectable++;
+      else unavailable += (unavailable == "" ? "" : ",") + g_symbols[i].symbol;
+   }
+   string state = terminalConnected && terminalTrading && eaTrading && accountTrading && expertTrading &&
+                  selectable == ArraySize(g_symbols) ? "READY (no order sent)" : "NOT READY (no order sent)";
+   string result = StringFormat("Broker readiness: %s\nConnection: %s | Terminal AutoTrading: %s\nEA trading permission: %s | Account trading: %s | Expert trading: %s\nSymbols selectable: %d/%d",
+                                state, OnOff(terminalConnected), OnOff(terminalTrading), OnOff(eaTrading),
+                                OnOff(accountTrading), OnOff(expertTrading), selectable, ArraySize(g_symbols));
+   if(unavailable != "") result += "\nUnavailable symbols: " + unavailable;
+   return result;
+}
+
 string StatusText()
 {
    int openN;
    double floating = FloatingPL(openN);
    string why = BlockReason();
-    return StringFormat("RR13 | %s | Trading: %s\nMode: SMC %s limit orders\nState: %s\nRisk: %.1f%% | Session filter: %s | News filter: %s | Ubuntu validation: %s\nOpen trades: %d | Floating P/L: %.2f %s\nBalance: %.2f | Equity: %.2f",
+   return StringFormat("RR13 | %s | Trading: %s\nMode: SMC %s limit orders\nState: %s\nRisk: %.1f%% | Session filter: %s | News filter: %s | Ubuntu validation: %s\nOpen trades: %d | Floating P/L: %.2f %s\nBalance: %.2f | Equity: %.2f\n\n%s",
                         ScannerSymbolsText(), g_trading ? "ON" : "OFF", TFName(g_tf), why == "" ? "Watching for signals" : why,
                         S_risk, OnOff(S_sess), OnOff(S_news), OnOff(S_aiGate), openN, floating, AccountInfoString(ACCOUNT_CURRENCY),
-                       AccountInfoDouble(ACCOUNT_BALANCE), AccountInfoDouble(ACCOUNT_EQUITY));
+                       AccountInfoDouble(ACCOUNT_BALANCE), AccountInfoDouble(ACCOUNT_EQUITY), BrokerReadinessText());
 }
 
 string StatsText()
