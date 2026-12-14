@@ -228,7 +228,14 @@ def backtests(request: Request):
     if timeframe:
         where.append("timeframe=?")
         params.append(timeframe)
-    clause = " AND ".join(where)
+    clause = " AND ".join(where) + (
+        " AND (dataset_source != 'previous_saved_summary' OR NOT EXISTS ("
+        "SELECT 1 FROM rr13_backtest_runs actual "
+        "WHERE actual.symbol=rr13_backtest_runs.symbol "
+        "AND actual.timeframe=rr13_backtest_runs.timeframe "
+        "AND actual.status='completed' "
+        "AND actual.dataset_source='mt5_broker_bars'))"
+    )
     with connect() as db:
         # Preserve the older latest-only reports so the page is useful before
         # this release has completed its first full backtest cycle.
@@ -260,6 +267,10 @@ def backtests(request: Request):
             metrics = json.loads(row["metrics"])
         except (TypeError, json.JSONDecodeError):
             metrics = {}
+        all_setups = metrics.get("backtested_trades", [])
+        if not isinstance(all_setups, list):
+            all_setups = []
+        shown_setups = all_setups[-12:]
         result = {
             "run_id": row["run_id"], "symbol": row["symbol"], "timeframe": row["timeframe"],
             "dataset_source": row["dataset_source"], "dataset_version": row["dataset_version"],
@@ -272,19 +283,54 @@ def backtests(request: Request):
             "analysis_mode": metrics.get("analysis_mode", "walk_forward"),
             "config": metrics.get("config", {}), "oos": metrics.get("oos", {}),
             "oos_long": metrics.get("oos_long", {}), "oos_short": metrics.get("oos_short", {}),
-            "trades": metrics.get("backtested_trades", []),
-            "setups": metrics.get("backtested_trades", []),
+            "trades": shown_setups,
+            "setups": shown_setups,
             "setup_logging_complete": int(metrics.get("setup_log_version", 0)) >= 1,
             "summary_only": row["dataset_version"] == "summary_only",
         }
-        result["setup_count_logged"] = len(result["trades"])
+        result["setup_count_logged"] = len(all_setups)
         result["trade_count_logged"] = sum(
-            1 for item in result["trades"]
+            1 for item in all_setups
             if isinstance(item, dict) and item.get("status", item.get("outcome")) in {"win", "loss"}
         )
+        result["setups_cursor"] = "12" if len(all_setups) > len(shown_setups) else None
         results.append(result)
     return {"results": results, "total": int(total_row["n"]),
             "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}
+
+
+@app.get("/api/backtests/{run_id}/setups")
+def backtest_setup_page(run_id: str, request: Request):
+    """Return older setup details in small authenticated batches."""
+    if not has_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to view backtested data")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", run_id):
+        raise HTTPException(status_code=400, detail="Invalid backtest run")
+    try:
+        offset = max(0, int(request.query_params.get("cursor", "0") or "0"))
+        limit = min(50, max(1, int(request.query_params.get("limit", "12") or "12")))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid setup page")
+    with connect() as db:
+        row = db.execute(
+            "SELECT metrics FROM rr13_backtest_runs WHERE run_id=? AND status='completed'",
+            (run_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Backtest run not found")
+    try:
+        metrics = json.loads(row["metrics"])
+    except (TypeError, json.JSONDecodeError):
+        metrics = {}
+    setups = metrics.get("backtested_trades", [])
+    if not isinstance(setups, list):
+        setups = []
+    end = max(0, len(setups) - offset)
+    start = max(0, end - limit)
+    batch = setups[start:end]
+    next_cursor = str(offset + len(batch)) if start > 0 else None
+    return {"run_id": run_id, "setups": batch, "total": len(setups),
+            "cursor": next_cursor, "hasMore": start > 0}
 
 
 @app.get("/api/dual-strategy")
