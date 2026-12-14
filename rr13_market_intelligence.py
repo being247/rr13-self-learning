@@ -183,6 +183,8 @@ def analyze_smc(frame: pd.DataFrame, swing_left: int = 3, swing_right: int = 3,
     confirmed_lo: list[tuple[int, float, int]] = []
     order_block_zones: list[dict[str, object]] = []
     fvg_zones: list[dict[str, object]] = []
+    emitted_high_trendlines: set[tuple[int, int]] = set()
+    emitted_low_trendlines: set[tuple[int, int]] = set()
     trend = 0
     previous_session = None
     previous_location = None
@@ -199,6 +201,15 @@ def analyze_smc(frame: pd.DataFrame, swing_left: int = 3, swing_right: int = 3,
         for p in new_hi:
             events.append(StructureEvent(index[i], "swing_high", 1, p[1],
                                          {"pivot_index": p[0], "confirmed_index": i}))
+            if confirmed_hi:
+                previous = confirmed_hi[-1]
+                tolerance = max(atr[i] * equal_tolerance_atr, 1e-12)
+                relation = ("higher_high" if p[1] > previous[1] + tolerance else
+                            "lower_high" if p[1] < previous[1] - tolerance else "equal_highs")
+                relation_direction = 1 if relation == "higher_high" else -1 if relation == "lower_high" else 0
+                events.append(StructureEvent(index[i], relation, relation_direction, p[1],
+                                             {"pivot_index": p[0], "previous_pivot_index": previous[0],
+                                              "previous_level": previous[1]}))
             if confirmed_hi and abs(p[1] - confirmed_hi[-1][1]) <= max(atr[i] * equal_tolerance_atr, 1e-12):
                 events.append(StructureEvent(index[i], "equal_highs", 1, p[1],
                                              {"other_level": confirmed_hi[-1][1], "tolerance": atr[i] * equal_tolerance_atr}))
@@ -208,6 +219,15 @@ def analyze_smc(frame: pd.DataFrame, swing_left: int = 3, swing_right: int = 3,
         for p in new_lo:
             events.append(StructureEvent(index[i], "swing_low", -1, p[1],
                                          {"pivot_index": p[0], "confirmed_index": i}))
+            if confirmed_lo:
+                previous = confirmed_lo[-1]
+                tolerance = max(atr[i] * equal_tolerance_atr, 1e-12)
+                relation = ("higher_low" if p[1] > previous[1] + tolerance else
+                            "lower_low" if p[1] < previous[1] - tolerance else "equal_lows")
+                relation_direction = 1 if relation == "higher_low" else -1 if relation == "lower_low" else 0
+                events.append(StructureEvent(index[i], relation, relation_direction, p[1],
+                                             {"pivot_index": p[0], "previous_pivot_index": previous[0],
+                                              "previous_level": previous[1]}))
             if confirmed_lo and abs(p[1] - confirmed_lo[-1][1]) <= max(atr[i] * equal_tolerance_atr, 1e-12):
                 events.append(StructureEvent(index[i], "equal_lows", -1, p[1],
                                              {"other_level": confirmed_lo[-1][1], "tolerance": atr[i] * equal_tolerance_atr}))
@@ -232,6 +252,10 @@ def analyze_smc(frame: pd.DataFrame, swing_left: int = 3, swing_right: int = 3,
                 events.append(StructureEvent(index[i], "order_block", 1, float(high[ob]),
                                              {"high": float(high[ob]), "low": float(low[ob]),
                                               "origin_index": ob, "quality": "unmitigated"}))
+                events.append(StructureEvent(index[i], "supply_demand_zone", 1, float(high[ob]),
+                                             {"zone_type": "demand", "high": float(high[ob]),
+                                              "low": float(low[ob]), "origin_index": ob,
+                                              "confirmation_index": i}))
         if confirmed_lo and close[i] < confirmed_lo[-1][1] and close[i-1] >= confirmed_lo[-1][1]:
             kind = "bos" if trend <= 0 else "choch"
             trend = -1
@@ -249,6 +273,10 @@ def analyze_smc(frame: pd.DataFrame, swing_left: int = 3, swing_right: int = 3,
                 events.append(StructureEvent(index[i], "order_block", -1, float(low[ob]),
                                              {"high": float(high[ob]), "low": float(low[ob]),
                                               "origin_index": ob, "quality": "unmitigated"}))
+                events.append(StructureEvent(index[i], "supply_demand_zone", -1, float(low[ob]),
+                                             {"zone_type": "supply", "high": float(high[ob]),
+                                              "low": float(low[ob]), "origin_index": ob,
+                                              "confirmation_index": i}))
 
         for zone in order_block_zones:
             if zone["state"] == "active" and i > int(zone["born_index"]):
@@ -344,6 +372,29 @@ def analyze_smc(frame: pd.DataFrame, swing_left: int = 3, swing_right: int = 3,
 
         confirmed_hi.extend(new_hi)
         confirmed_lo.extend(new_lo)
+
+        # A line is formed only from two already-confirmed pivots. A sweep is
+        # emitted once per line when a later wick crosses it and closes back.
+        if len(confirmed_hi) >= 2:
+            p0, p1 = confirmed_hi[-2:]
+            line_key = (p0[0], p1[0])
+            if p1[0] > p0[0] and i > p1[0] and line_key not in emitted_high_trendlines:
+                projected = p1[1] + (p1[1] - p0[1]) / (p1[0] - p0[0]) * (i - p1[0])
+                if high[i] > projected and close[i] < projected:
+                    events.append(StructureEvent(index[i], "trendline_liquidity", -1, float(projected),
+                                                 {"side": "buy_side", "pivot_indices": list(line_key),
+                                                  "sweep_wick": float(high[i] - projected)}))
+                    emitted_high_trendlines.add(line_key)
+        if len(confirmed_lo) >= 2:
+            p0, p1 = confirmed_lo[-2:]
+            line_key = (p0[0], p1[0])
+            if p1[0] > p0[0] and i > p1[0] and line_key not in emitted_low_trendlines:
+                projected = p1[1] + (p1[1] - p0[1]) / (p1[0] - p0[0]) * (i - p1[0])
+                if low[i] < projected and close[i] > projected:
+                    events.append(StructureEvent(index[i], "trendline_liquidity", 1, float(projected),
+                                                 {"side": "sell_side", "pivot_indices": list(line_key),
+                                                  "sweep_wick": float(projected - low[i])}))
+                    emitted_low_trendlines.add(line_key)
 
     return events
 

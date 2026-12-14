@@ -212,6 +212,15 @@ def ensure_schema(db: Database) -> None:
         ticket TEXT PRIMARY KEY, symbol TEXT NOT NULL, timeframe TEXT NOT NULL,
         action TEXT NOT NULL, request TEXT NOT NULL, broker_response TEXT NOT NULL,
         status TEXT NOT NULL, created_utc INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS rr13_dual_strategy_snapshots(
+        snapshot_id TEXT PRIMARY KEY, symbol TEXT NOT NULL, captured_utc INTEGER NOT NULL,
+        strategy_version TEXT NOT NULL, data_versions TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS rr13_dual_strategy_latest_idx
+        ON rr13_dual_strategy_snapshots(symbol,captured_utc DESC);
+      CREATE TABLE IF NOT EXISTS rr13_strategy_validation_runs(
+        validation_id TEXT PRIMARY KEY, symbol TEXT NOT NULL, timeframe TEXT NOT NULL,
+        strategy_combo TEXT NOT NULL, dataset_version TEXT NOT NULL, split_manifest TEXT NOT NULL,
+        metrics TEXT NOT NULL, frozen_oos INTEGER NOT NULL, completed_utc INTEGER NOT NULL);
     """)
     if db.postgres:
         db.execute("ALTER TABLE bars ADD COLUMN IF NOT EXISTS volume DOUBLE PRECISION")

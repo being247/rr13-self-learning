@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import sqlite3
 import subprocess
@@ -10,8 +11,10 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+import pandas as pd
 from rr13_db import connect, ensure_schema
 from rr13_market_intelligence import TIMEFRAME_MINUTES
+from rr13_dual_strategy import STRATEGY_VERSION, analyze_dual_strategy
 
 DB = os.environ.get("RR13_MARKET_DB", "/opt/rr13/data/rr13_market.db")
 SITE = os.environ.get("RR13_SITE_API", "https://169-58-149-237.sslip.io")
@@ -19,6 +22,7 @@ PYTHON = sys.executable
 TRAIN_SCRIPT = Path(__file__).with_name("rr13_smc_backtest.py")
 RETRAIN_SECONDS = int(os.environ.get("RR13_RETRAIN_SECONDS", "21600"))
 POLL_SECONDS = int(os.environ.get("RR13_CHART_POLL_SECONDS", "30"))
+DUAL_ANALYSIS_BARS = max(200, int(os.environ.get("RR13_DUAL_ANALYSIS_BARS", "2000")))
 TIMEFRAMES = tuple(TIMEFRAME_MINUTES)
 
 
@@ -100,6 +104,72 @@ def publish_cached(symbol, metrics, current_bar):
             raise RuntimeError(f"score API returned HTTP {response.status}")
 
 
+def refresh_dual_snapshot(symbol):
+    """Persist one immutable, multi-timeframe snapshot for the private dashboard."""
+    frames, versions = {}, {}
+    with connect(DB) as db:
+        ensure_schema(db)
+        latest_row = db.execute(
+            "SELECT data_versions FROM rr13_dual_strategy_snapshots WHERE symbol=? "
+            "ORDER BY captured_utc DESC LIMIT 1", (symbol,)
+        ).fetchone()
+        try:
+            last_versions = json.loads(latest_row[0]) if latest_row else {}
+        except (TypeError, ValueError):
+            last_versions = {}
+        for timeframe in TIMEFRAMES:
+            status = db.execute(
+                "SELECT MIN(time),MAX(time),COUNT(*) FROM bars WHERE symbol=? AND timeframe=?",
+                (symbol, timeframe),
+            ).fetchone()
+            if not status or status[0] is None or int(status[2]) < 40:
+                continue
+            try:
+                revision = db.execute(
+                    "SELECT MAX(captured_utc) FROM rr13_broker_bar_versions "
+                    "WHERE symbol=? AND timeframe=?", (symbol, timeframe)
+                ).fetchone()[0] or 0
+            except sqlite3.OperationalError:
+                revision = 0
+            versions[timeframe] = {"latest_bar": int(status[1]), "bars": int(status[2]),
+                                   "first_bar": int(status[0]), "last_revision": int(revision)}
+        if not versions or versions == last_versions:
+            return False
+        for timeframe in versions:
+            rows = db.execute(
+                "SELECT time,open,high,low,close,spread,volume FROM bars "
+                "WHERE symbol=? AND timeframe=? ORDER BY time DESC LIMIT ?",
+                (symbol, timeframe, DUAL_ANALYSIS_BARS),
+            ).fetchall()
+            data = [tuple(row[i] for i in range(7)) for row in reversed(rows)]
+            frame = pd.DataFrame(data, columns=["time", "open", "high", "low", "close", "spread", "volume"])
+            frame["time"] = pd.to_datetime(frame["time"], unit="s", utc=True)
+            frames[timeframe] = frame
+    if not frames:
+        return False
+
+    analysis_frames = {tf: frame.dropna(subset=["time", "open", "high", "low", "close"])
+                       for tf, frame in frames.items()}
+    snapshot = analyze_dual_strategy(symbol, analysis_frames)
+    version_text = json.dumps(versions, sort_keys=True, separators=(",", ":"))
+    snapshot_id = hashlib.sha256(
+        f"{symbol}|{STRATEGY_VERSION}|{version_text}".encode()
+    ).hexdigest()
+    captured = int(time.time())
+    with connect(DB) as db:
+        ensure_schema(db)
+        db.execute(
+            "INSERT INTO rr13_dual_strategy_snapshots "
+            "(snapshot_id,symbol,captured_utc,strategy_version,data_versions,payload) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(snapshot_id) DO NOTHING",
+            (snapshot_id, symbol, captured, STRATEGY_VERSION, version_text,
+             json.dumps(snapshot, separators=(",", ":"), allow_nan=False)),
+        )
+    print(f"Saved dual-strategy snapshot {symbol}: {len(frames)} timeframe(s), "
+          f"{snapshot['cross_timeframe_duplicate_events']} repeated event(s) merged.", flush=True)
+    return True
+
+
 def main():
     print(f"RR13 chart learner started; {len(TIMEFRAMES)} timeframes enabled.", flush=True)
     while True:
@@ -107,6 +177,7 @@ def main():
             charts = active_charts()
             now = int(time.time())
             for symbol in charts:
+                refresh_dual_snapshot(symbol)
                 for timeframe in TIMEFRAMES:
                     status = bars_status(symbol, timeframe)
                     if not status:

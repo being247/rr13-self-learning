@@ -287,6 +287,63 @@ def backtests(request: Request):
             "cursor": str(offset + limit) if has_more else None, "hasMore": has_more}
 
 
+@app.get("/api/dual-strategy")
+def dual_strategy(request: Request):
+    """Return private A+/SMC monitor snapshots; never exposes them publicly."""
+    if not has_session(request):
+        raise HTTPException(status_code=401, detail="Sign in to view dual-strategy intelligence")
+    symbol = request.query_params.get("symbol", "").strip()
+    timeframe = request.query_params.get("timeframe", "").upper()
+    if symbol and not SYMBOL_RE.fullmatch(symbol):
+        raise HTTPException(status_code=400, detail="Invalid symbol")
+    if timeframe and timeframe not in TIMEFRAMES:
+        raise HTTPException(status_code=400, detail="Invalid timeframe")
+    try:
+        limit = min(200, max(1, int(request.query_params.get("limit", "50") or "50")))
+        offset = max(0, int(request.query_params.get("cursor", "0") or "0"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid dual-strategy page")
+    where, params = [], []
+    if symbol:
+        where.append("symbol=?")
+        params.append(symbol)
+    with connect() as db:
+        if timeframe:
+            if db.postgres:
+                where.append("jsonb_exists(payload::jsonb -> 'timeframes', ?)")
+                params.append(timeframe)
+            else:
+                where.append("json_extract(payload, ?) IS NOT NULL")
+                params.append(f"$.timeframes.{timeframe}")
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        total = int(db.execute(
+            "SELECT COUNT(*) FROM rr13_dual_strategy_snapshots" + clause, params
+        ).fetchone()[0])
+        rows = db.execute(
+            "SELECT snapshot_id,symbol,captured_utc,strategy_version,data_versions,payload "
+            "FROM rr13_dual_strategy_snapshots" + clause +
+            " ORDER BY captured_utc DESC,snapshot_id DESC LIMIT ? OFFSET ?",
+            [*params, limit + 1, offset],
+        ).fetchall()
+    has_more = len(rows) > limit
+    snapshots = []
+    for row in rows[:limit]:
+        try:
+            payload = json.loads(row["payload"])
+            versions = json.loads(row["data_versions"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        snapshots.append({
+            "snapshot_id": row["snapshot_id"], "symbol": row["symbol"],
+            "captured_utc": int(row["captured_utc"]),
+            "strategy_version": row["strategy_version"],
+            "data_versions": versions, "analysis": payload,
+        })
+    return {"snapshots": snapshots, "total": total,
+            "cursor": str(offset + limit) if has_more else None, "hasMore": has_more,
+            "execution_enabled": False}
+
+
 @app.get("/api/public-performance")
 def public_performance():
     """Publish an anonymized, all-time trade snapshot, refreshed once per four-hour window."""

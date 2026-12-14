@@ -20,7 +20,11 @@ from rr13_market_intelligence import (
     analyze_smc,
     classify_market_regime,
     validate_bars,
+    StructureEvent,
 )
+from rr13_dual_strategy import analyze_dual_strategy, classify_agreement
+import rr13_chart_worker as chart_worker
+import rr13_site_server as site_server
 
 
 class MarketIntelligenceTests(unittest.TestCase):
@@ -103,6 +107,22 @@ class MarketIntelligenceTests(unittest.TestCase):
         self.assertTrue(pivots)
         for event in pivots:
             self.assertGreaterEqual(event.timestamp, frame.time.iloc[event.details["pivot_index"]+2])
+        self.assertTrue({"higher_high", "lower_high", "higher_low", "lower_low"}
+                        & {event.kind for event in events})
+
+    def test_smc_reports_confirmed_trendline_liquidity_sweep(self):
+        times = pd.date_range("2026-01-01", periods=24, freq="15min", tz="UTC")
+        highs = np.full(24, 106.0)
+        highs[3], highs[6], highs[7] = 110.0, 108.0, 109.0
+        frame = pd.DataFrame({"time": times, "open": np.full(24, 105.0), "high": highs,
+                              "low": np.full(24, 104.0), "close": np.full(24, 105.0)})
+        def forced_pivots(values, left, right, high):
+            return [(2, 110.0, 3), (5, 108.0, 6)] if high else []
+        with patch("rr13_market_intelligence._confirmed_pivots", side_effect=forced_pivots):
+            events = analyze_smc(frame, swing_left=1, swing_right=1)
+        line_sweeps = [event for event in events if event.kind == "trendline_liquidity"]
+        self.assertTrue(line_sweeps)
+        self.assertEqual(line_sweeps[0].direction, -1)
 
     def test_adaptive_threshold_never_lowers_base_or_updates_thin_samples(self):
         thin = pd.DataFrame({"score": [9, 10], "r_multiple": [1, -1]})
@@ -165,7 +185,109 @@ class MarketIntelligenceTests(unittest.TestCase):
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             self.assertTrue({"bars", "rr13_external_bars", "rr13_data_discrepancies",
                              "rr13_external_ticks", "rr13_instrument_specs", "rr13_execution_records",
-                             "rr13_broker_bar_versions"}.issubset(tables))
+                             "rr13_broker_bar_versions", "rr13_dual_strategy_snapshots",
+                             "rr13_strategy_validation_runs"}.issubset(tables))
+
+    def test_a_plus_grades_distinct_confirmation_components_and_tracks_timeframes(self):
+        from rr13_dual_strategy import analyze_dual_strategy
+        timestamp = pd.Timestamp("2026-12-01T12:00:00Z")
+        events = [
+            StructureEvent(timestamp, "liquidity_sweep", 1, 100.0, {}),
+            StructureEvent(timestamp, "choch", 1, 100.0, {}),
+            StructureEvent(timestamp, "fvg", 1, 100.0, {}),
+            StructureEvent(timestamp, "bos", 1, 100.0, {}),
+            # Repeated same-type events must not turn 4/4 into a higher score.
+            StructureEvent(timestamp, "bos", 1, 100.0, {}),
+        ]
+        frame = pd.DataFrame({"time": pd.date_range(end=timestamp, periods=50, freq="15min"),
+                              "open": np.arange(50) + 100.0, "high": np.arange(50) + 102.0,
+                              "low": np.arange(50) + 99.0, "close": np.arange(50) + 101.0})
+        with patch("rr13_dual_strategy.analyze_smc", return_value=events):
+            result = analyze_dual_strategy("EURUSDm", {"M15": frame, "M30": frame}, minimum_grade=3)
+        a_plus = result["timeframes"]["M15"]["a_plus"]
+        self.assertEqual(a_plus["current_grade"], "A+[4/4]")
+        self.assertTrue(a_plus["opportunities"][0]["qualified"])
+        self.assertEqual(len(a_plus["opportunities"][0]["confirmations"]), 4)
+        self.assertEqual({x["timeframe"] for x in a_plus["opportunities"][0]["confirmations"]}, {"M15"})
+        self.assertGreater(result["cross_timeframe_duplicate_events"], 0)
+        same_event = [x for x in result["unique_opportunities"]
+                      if x["strategy"] == "A+" and x["direction"] == "bullish"]
+        self.assertEqual(len(same_event), 1)
+        self.assertEqual(set(same_event[0]["observed_timeframes"]), {"M15", "M30"})
+
+    def test_agreement_is_classified_but_unvalidated_uplift_stays_off(self):
+        a_plus = {"active": True, "bias": "bullish"}
+        smc = {"active": True, "bias": "bullish"}
+        result = classify_agreement(a_plus, smc)
+        self.assertEqual(result["classification"], "bullish_agreement")
+        self.assertFalse(result["quality_uplift_supported"])
+        self.assertEqual(result["direction"], "bullish")
+
+    def test_agreement_uplift_requires_frozen_positive_oos_evidence(self):
+        a_plus = {"active": True, "bias": "bearish"}
+        smc = {"active": True, "bias": "bearish"}
+        validation = {"frozen_oos": True, "oos_samples": 150,
+                      "combined_minus_best_individual_expectancy_r": 0.12,
+                      "expectancy_delta_lower_95ci_r": 0.02}
+        self.assertTrue(classify_agreement(a_plus, smc, validation)["quality_uplift_supported"])
+        validation["expectancy_delta_lower_95ci_r"] = -0.01
+        self.assertFalse(classify_agreement(a_plus, smc, validation)["quality_uplift_supported"])
+
+    def test_chart_worker_persists_an_immutable_multitimeframe_snapshot_once_per_bar_set(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            db_path = Path(temporary) / "dual.db"
+            with connect(db_path) as db:
+                ensure_schema(db)
+                times = pd.date_range("2026-10-01", periods=80, freq="15min", tz="UTC")
+                close = 100 + np.sin(np.arange(80) / 3) * 2 + np.arange(80) * 0.02
+                db.executemany(
+                    "INSERT INTO bars(symbol,timeframe,time,open,high,low,close,spread,volume) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    [("EURUSDm", "M15", int(t.timestamp()), float(c), float(c + 0.5),
+                      float(c - 0.5), float(c), 0.0001, 1.0) for t, c in zip(times, close)],
+                )
+            with patch.object(chart_worker, "DB", str(db_path)):
+                self.assertTrue(chart_worker.refresh_dual_snapshot("EURUSDm"))
+                self.assertFalse(chart_worker.refresh_dual_snapshot("EURUSDm"))
+            with connect(db_path) as db:
+                row = db.execute("SELECT payload,data_versions FROM rr13_dual_strategy_snapshots").fetchone()
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM rr13_dual_strategy_snapshots").fetchone()[0], 1)
+            payload = __import__("json").loads(row["payload"])
+            self.assertIn("M15", payload["timeframes"])
+            self.assertFalse(payload["execution_enabled"])
+
+    def test_dual_strategy_api_requires_private_session_and_returns_snapshots(self):
+        import hashlib
+        import hmac
+        import json
+        import time
+
+        class FakeRequest:
+            def __init__(self, cookies=None, params=None):
+                self.cookies = cookies or {}
+                self.query_params = params or {}
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(site_server, "DB_PATH", Path(temporary) / "site.db"), \
+                patch.dict("os.environ", {"SESSION_SECRET": "unit-test-session-secret"}):
+            with connect(site_server.DB_PATH) as db:
+                ensure_schema(db)
+                db.execute("INSERT INTO rr13_dual_strategy_snapshots VALUES(?,?,?,?,?,?)",
+                           ("snap-1", "EURUSDm", 1790000000, "test-v1", "{}", json.dumps({"symbol": "EURUSDm", "timeframes": {"M15": {}}})))
+            with self.assertRaises(Exception) as raised:
+                site_server.dual_strategy(FakeRequest())
+            self.assertEqual(getattr(raised.exception, "status_code", None), 401)
+            expiry = int(time.time()) + 600
+            body = f"rr13-session-v1:{expiry}".encode()
+            signature = hmac.new(b"unit-test-session-secret", body, hashlib.sha256).hexdigest()
+            response = site_server.dual_strategy(FakeRequest({"rr13_session": f"{expiry}.{signature}"}))
+            self.assertEqual(response["total"], 1)
+            self.assertEqual(response["snapshots"][0]["symbol"], "EURUSDm")
+            filtered = site_server.dual_strategy(
+                FakeRequest({"rr13_session": f"{expiry}.{signature}"}, {"timeframe": "M15"}))
+            self.assertEqual(filtered["total"], 1)
+            absent = site_server.dual_strategy(
+                FakeRequest({"rr13_session": f"{expiry}.{signature}"}, {"timeframe": "H1"}))
+            self.assertEqual(absent["total"], 0)
 
     def test_reconciliation_quarantines_differences_and_missing_bars(self):
         broker = [(100, 1, 2, 0.5, 1.5), (150, 1.5, 2, 1, 1.7)]
