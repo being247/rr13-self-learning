@@ -382,7 +382,13 @@ string ScannerSymbolsText()
 bool RegisterChart(const bool detach=false)
 {
    if(IsTester()) return true;
-   if(ChartAPIUrl == "" || ChartAPIToken == "")
+   string chartToken = ChartAPIToken;
+   StringReplace(chartToken, "\r", "");
+   StringReplace(chartToken, "\n", "");
+   StringTrimLeft(chartToken);
+   StringTrimRight(chartToken);
+   if(StringFind(chartToken, "Bearer ") == 0) chartToken = StringSubstr(chartToken, 7);
+   if(ChartAPIUrl == "" || chartToken == "")
    {
       Print("Chart history sync is not registered: set ChartAPIUrl and ChartAPIToken.");
       return false;
@@ -393,7 +399,7 @@ bool RegisterChart(const bool detach=false)
       StringReplace(url, "/attach", "/detach");
    }
    bool allOk = true;
-   string headers = "Authorization: Bearer " + ChartAPIToken + "\r\nContent-Type: application/json\r\n";
+   string headers = "Authorization: Bearer " + chartToken + "\r\nContent-Type: application/json\r\n";
    for(int i = 0; i < ArraySize(g_symbols); i++)
    {
       string body = StringFormat("{\"symbol\":\"%s\",\"base_tf\":\"%s\"}", g_symbols[i].symbol, TFName(g_tf));
@@ -408,7 +414,9 @@ bool RegisterChart(const bool detach=false)
       {
          allOk = false;
          if(!detach) Print("RR13 chart registration failed for ", g_symbols[i].symbol,
-                           ": HTTP ", status, ", MT5 error ", GetLastError());
+                           ": HTTP ", status, ", MT5 error ", GetLastError(),
+                           ", token characters ", StringLen(chartToken),
+                           ", response: ", CharArrayToString(response, 0, -1, CP_UTF8));
       }
    }
    return allOk;
